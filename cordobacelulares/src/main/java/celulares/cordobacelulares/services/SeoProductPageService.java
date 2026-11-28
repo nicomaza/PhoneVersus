@@ -217,7 +217,8 @@ public class SeoProductPageService {
                 && current.model().getOrigen() == CatalogProductOrigin.GOOGLE_SHEET
                 ? " 📲"
                 : "";
-        lines.add("Hola! Quiero consultar disponibilidad del " + brand + " " + model + "." + sheetMarker);
+        String headingSuffix = current == null ? " \uD83D\uDE42" : "." + sheetMarker;
+        lines.add("Hola! Quiero consultar disponibilidad del " + brand + " " + model + headingSuffix);
 
         if (current != null) {
             addPriceLine(lines, "Efectivo", current.model().getPrecioPesos());

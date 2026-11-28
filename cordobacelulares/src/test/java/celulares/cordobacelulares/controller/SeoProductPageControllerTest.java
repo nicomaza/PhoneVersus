@@ -51,6 +51,8 @@ class SeoProductPageControllerTest {
                 .andExpect(content().string(containsString("rel=\"canonical\" href=\"" + CANONICAL + "\"")))
                 .andExpect(content().string(containsString("\"@type\":\"Product\"")))
                 .andExpect(content().string(containsString("\"@type\":\"Offer\"")))
+                .andExpect(content().string(containsString(">Consultar por WhatsApp</a>")))
+                .andExpect(content().string(not(containsString("Consultar si vuelve a ingresar"))))
                 .andExpect(content().string(not(containsString("<h2 id=\"product-highlights-title\">"))))
                 .andExpect(content().string(not(containsString("Tarjeta 12 pagos"))))
                 .andExpect(content().string(not(containsString("999.999"))));
@@ -64,6 +66,7 @@ class SeoProductPageControllerTest {
                 .andExpect(status().isOk())
                 .andExpect(content().string(containsString("<h1>REDMI NOTE 15 6GB 128GB</h1>")))
                 .andExpect(content().string(containsString("Producto no disponible actualmente")))
+                .andExpect(content().string(containsString(">Consultar si vuelve a ingresar</a>")))
                 .andExpect(content().string(containsString("\"@type\":\"Product\"")))
                 .andExpect(content().string(not(containsString("\"@type\":\"Offer\""))))
                 .andExpect(content().string(not(containsString("$ 500.000"))));

@@ -447,14 +447,31 @@
   }
   :host .lp-financing-heading small { text-align: right; }
   :host .lp-financing-picker { width: 100%; }
+  :host .lp-financing-menu {
+    max-height: 250px;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    touch-action: pan-y;
+  }
   :host .lp-price-row.lp-cash-highlight {
-    align-items: flex-start;
-    gap: 8px;
+    align-items: center;
+    gap: 6px;
+    margin: 3px 5px;
+    padding: 8px 9px;
   }
   :host .lp-cash-label {
-    align-items: flex-start;
-    flex-direction: column;
-    gap: 4px;
+    min-width: 0;
+    flex-flow: row wrap;
+    gap: 3px 5px;
+  }
+  :host .lp-cash-value {
+    min-width: 0;
+    font-size: 1rem;
+    white-space: nowrap;
+  }
+  :host .lp-best-price-badge {
+    padding: 2px 5px;
+    font-size: .56rem;
   }
   .home-instagram { right: 16px; width: 56px; height: 56px; font-size: 1.55rem; }
   .lp-category-action-hint { right: 36px; font-size: .66rem; }
@@ -480,6 +497,11 @@
 
 .lp-card.lp-card-attention .lp-card-action-hint {
   animation: lp-copy-hint 2500ms ease-in-out;
+}
+
+.lp-card.lp-card-attention.lp-category-card-attention,
+.lp-card.lp-card-attention.lp-category-card-attention .lp-card-action-hint {
+  animation-duration: 2000ms;
 }
 
 .lp-features-open {

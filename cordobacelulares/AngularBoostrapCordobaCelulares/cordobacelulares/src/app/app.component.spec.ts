@@ -1,10 +1,23 @@
 import { TestBed } from '@angular/core/testing';
+import { provideRouter } from '@angular/router';
 import { AppComponent } from './app.component';
+import { FrontendVersionService } from './services/frontend-version.service';
 
 describe('AppComponent', () => {
+  let versionService: jasmine.SpyObj<FrontendVersionService>;
+  let stopVersionCheck: jasmine.Spy;
+
   beforeEach(async () => {
+    stopVersionCheck = jasmine.createSpy('stopVersionCheck');
+    versionService = jasmine.createSpyObj<FrontendVersionService>('FrontendVersionService', ['start']);
+    versionService.start.and.returnValue(stopVersionCheck);
+
     await TestBed.configureTestingModule({
       imports: [AppComponent],
+      providers: [
+        provideRouter([]),
+        { provide: FrontendVersionService, useValue: versionService }
+      ]
     }).compileComponents();
   });
 
@@ -20,10 +33,12 @@ describe('AppComponent', () => {
     expect(app.title).toEqual('cordobacelulares');
   });
 
-  it('should render title', () => {
+  it('starts and stops the frontend version check with the app lifecycle', () => {
     const fixture = TestBed.createComponent(AppComponent);
     fixture.detectChanges();
-    const compiled = fixture.nativeElement as HTMLElement;
-    expect(compiled.querySelector('h1')?.textContent).toContain('Hello, cordobacelulares');
+    expect(versionService.start).toHaveBeenCalledTimes(1);
+
+    fixture.destroy();
+    expect(stopVersionCheck).toHaveBeenCalledTimes(1);
   });
 });

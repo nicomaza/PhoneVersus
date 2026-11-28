@@ -169,11 +169,11 @@ describe('NuevosPreciosComponent catalog variants', () => {
     tick(2500);
   }));
 
-  it('randomly suggests visible category products after 1.5 idle seconds and respects the 5 second interval', fakeAsync(() => {
+  it('randomly suggests visible category products after 800 ms idle and respects the 3 second interval', fakeAsync(() => {
     (component as any).cancelCategoryProductAttention();
     (component as any).reducedMotion = false;
     (component as any).categoryScrollObserved = true;
-    (component as any).lastCategorySuggestionAt = Date.now() - 5000;
+    (component as any).lastCategorySuggestionAt = Date.now() - 3000;
     const cards = Array.from(
       fixture.nativeElement.querySelectorAll('.lp-category-product-card') as NodeListOf<HTMLElement>
     );
@@ -185,7 +185,7 @@ describe('NuevosPreciosComponent catalog variants', () => {
     spyOn(Math, 'random').and.returnValues(.75, 0);
     (component as any).scheduleCategoryProductAttention();
 
-    tick(1499);
+    tick(799);
     fixture.detectChanges();
     expect(fixture.nativeElement.querySelectorAll('.lp-card-attention').length).toBe(0);
     tick(1);
@@ -194,13 +194,14 @@ describe('NuevosPreciosComponent catalog variants', () => {
     let highlighted = fixture.nativeElement.querySelectorAll('.lp-card-attention') as NodeListOf<HTMLElement>;
     expect(highlighted.length).toBe(1);
     expect(cards).toContain(highlighted[0]);
+    expect(highlighted[0].classList).toContain('lp-category-card-attention');
     expect(Math.random).toHaveBeenCalled();
     const firstHighlighted = highlighted[0];
     expect(highlighted[0].textContent).toContain('Tocá para ver precios');
-    tick(2500);
+    tick(2000);
 
     (component as any).handleWindowScroll();
-    tick(2499);
+    tick(999);
     fixture.detectChanges();
     expect(fixture.nativeElement.querySelectorAll('.lp-card-attention').length).toBe(0);
     tick(1);
@@ -208,7 +209,7 @@ describe('NuevosPreciosComponent catalog variants', () => {
     highlighted = fixture.nativeElement.querySelectorAll('.lp-card-attention') as NodeListOf<HTMLElement>;
     expect(highlighted.length).toBe(1);
     expect(highlighted[0]).not.toBe(firstHighlighted);
-    tick(2500);
+    tick(2000);
   }));
 
   it('renders one card per color with that variant ARS price', () => {
@@ -444,6 +445,42 @@ describe('NuevosPreciosComponent catalog variants', () => {
       'Tarjeta 3 cuotas$ 360.000 (3 cuotas de $ 120.000)',
       'Tarjeta 6 cuotas$ 666.666 (6 cuotas de $ 111.111)'
     ]);
+  });
+
+  it('toggles and closes the financing menu without blocking the modal controls', () => {
+    const phone = renderSingleProduct('SAMSUNG', priceModel('Galaxy financiado'));
+    component.openDetails(phone);
+    fixture.detectChanges();
+
+    const trigger = fixture.nativeElement.querySelector('.lp-financing-trigger') as HTMLButtonElement;
+    trigger.click();
+    fixture.detectChanges();
+    expect(component.financingDropdownOpen).toBeTrue();
+
+    trigger.click();
+    fixture.detectChanges();
+    expect(component.financingDropdownOpen).toBeFalse();
+
+    trigger.click();
+    fixture.detectChanges();
+    const firstOption = fixture.nativeElement.querySelector('.lp-financing-option') as HTMLButtonElement;
+    firstOption.click();
+    fixture.detectChanges();
+    expect(component.financingDropdownOpen).toBeFalse();
+    expect(component.selectedFinancing(phone)?.label).toBe('Tarjeta 1 pago');
+
+    trigger.click();
+    fixture.detectChanges();
+    (fixture.nativeElement.querySelector('.lp-modal-title') as HTMLElement).click();
+    fixture.detectChanges();
+    expect(component.financingDropdownOpen).toBeFalse();
+
+    trigger.click();
+    fixture.detectChanges();
+    (fixture.nativeElement.querySelector('.modal-footer .btn-outline-secondary') as HTMLButtonElement).click();
+    fixture.detectChanges();
+    expect(component.modalOpen).toBeFalse();
+    expect(component.financingDropdownOpen).toBeFalse();
   });
 
   it('shows compact commercial notes without the previous conditions list', () => {

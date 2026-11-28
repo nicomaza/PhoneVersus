@@ -84,6 +84,7 @@ class SeoProductPageServiceTest {
                 .contains("\"price\":\"500000\"")
                 .doesNotContain("999999");
         assertThat(page.whatsappUrl()).doesNotContain("999999");
+        assertThat(page.whatsappUrl()).doesNotContain("%F0%9F%99%82");
         assertThat(page.canonicalUrl())
                 .isEqualTo("https://cordobacelulares.com/celulares/redmi-note-15-6gb-128gb");
     }
@@ -103,6 +104,9 @@ class SeoProductPageServiceTest {
         assertThat(page.productJsonLd())
                 .contains("\"@type\":\"Product\"")
                 .doesNotContain("\"@type\":\"Offer\"");
+        assertThat(page.whatsappUrl())
+                .contains("%F0%9F%99%82")
+                .doesNotContain("%F0%9F%93%B2");
         verify(tiendaPorteService, never()).getAllowedCategories(null, null);
     }
 

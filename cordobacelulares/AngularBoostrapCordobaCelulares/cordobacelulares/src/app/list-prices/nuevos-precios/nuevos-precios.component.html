@@ -247,6 +247,7 @@
               <a
                 class="card lp-card lp-category-product-card w-100 text-start"
                 [class.lp-card-attention]="isCategoryProductAttention(p)"
+                [class.lp-category-card-attention]="isCategoryProductAttention(p)"
                 [attr.data-product-key]="productAnimationKey(p)"
                 [href]="productHref(p)"
                 (click)="onProductCardClick($event, p)"
@@ -307,7 +308,7 @@
 
 <div *ngIf="modalOpen" class="modal fade show d-block lp-modal" tabindex="-1" role="dialog" aria-modal="true">
   <div class="modal-dialog modal-dialog-centered modal-dialog-scrollable">
-    <div class="modal-content lp-modal-content" (click)="$event.stopPropagation()">
+    <div class="modal-content lp-modal-content" (click)="closeFinancingDropdown()">
       <div class="lp-sheet-handle" aria-hidden="true"></div>
       <div class="modal-header">
         <div class="w-100">

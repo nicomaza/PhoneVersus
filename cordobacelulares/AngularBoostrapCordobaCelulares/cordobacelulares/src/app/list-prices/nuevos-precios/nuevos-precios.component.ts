@@ -1405,7 +1405,7 @@ export class NuevosPreciosComponent implements AfterViewInit, OnDestroy {
         || this.isCatalogModalOpen || this.categoryProductAttentionTimer) {
       return;
     }
-    const remainingInterval = Math.max(0, 5000 - (Date.now() - this.lastCategorySuggestionAt));
+    const remainingInterval = Math.max(0, 3000 - (Date.now() - this.lastCategorySuggestionAt));
     this.categoryProductAttentionTimer = setTimeout(() => {
       this.categoryProductAttentionTimer = undefined;
       if (this.expandedCategory !== category || this.hasSearch || this.isCatalogModalOpen) {
@@ -1427,8 +1427,8 @@ export class NuevosPreciosComponent implements AfterViewInit, OnDestroy {
       this.categoryProductAttentionEndTimer = setTimeout(() => {
         this.categoryProductAttentionKey = null;
         this.categoryProductAttentionEndTimer = undefined;
-      }, 2500);
-    }, Math.max(1500, remainingInterval));
+      }, 2000);
+    }, Math.max(800, remainingInterval));
   }
 
   private cancelCategoryProductAttention(): void {
