@@ -308,7 +308,7 @@
 
 <div *ngIf="modalOpen" class="modal fade show d-block lp-modal" tabindex="-1" role="dialog" aria-modal="true">
   <div class="modal-dialog modal-dialog-centered modal-dialog-scrollable">
-    <div class="modal-content lp-modal-content" (click)="closeFinancingDropdown()">
+    <div class="modal-content lp-modal-content">
       <div class="lp-sheet-handle" aria-hidden="true"></div>
       <div class="modal-header">
         <div class="w-100">
@@ -344,7 +344,7 @@
               <span>Financiaci&oacute;n</span>
               <small>Aceptamos TODAS las tarjetas</small>
             </div>
-            <div class="lp-financing-picker" (click)="$event.stopPropagation()">
+            <div class="lp-financing-picker">
               <button
                 type="button"
                 class="lp-financing-trigger"
@@ -387,7 +387,7 @@
                 aria-label="Modalidad de financiación"
               >
                 <button
-                  *ngFor="let financing of financingOptions(p)"
+                  *ngFor="let financing of financingOptions(p); trackBy: trackByFinancing"
                   type="button"
                   class="lp-financing-option"
                   role="option"

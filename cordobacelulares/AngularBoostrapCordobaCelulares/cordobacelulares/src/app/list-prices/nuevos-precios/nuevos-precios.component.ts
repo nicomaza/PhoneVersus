@@ -272,9 +272,13 @@ export class NuevosPreciosComponent implements AfterViewInit, OnDestroy {
     }
   }
 
-  @HostListener('document:click')
-  closeFinancingDropdown(): void {
-    this.financingDropdownOpen = false;
+  @HostListener('document:click', ['$event'])
+  closeFinancingDropdown(event: MouseEvent): void {
+    if (!this.financingDropdownOpen) return;
+    const target = event.target;
+    if (!(target instanceof Element) || !target.closest('.lp-financing-picker')) {
+      this.financingDropdownOpen = false;
+    }
   }
 
   @HostListener('document:pointerdown')
@@ -417,6 +421,8 @@ export class NuevosPreciosComponent implements AfterViewInit, OnDestroy {
 
   readonly trackByProduct = (_index: number, product: NuevoProductoLista): string => this.productKey(product);
 
+  readonly trackByFinancing = (_index: number, option: CatalogFinancingOption): CatalogFinancingKey => option.key;
+
   cuotaTarjeta6(p: NuevoProductoLista): number | null {
     return tarjeta6Installment(p.precioTarjeta6Pagos);
   }
@@ -435,7 +441,6 @@ export class NuevosPreciosComponent implements AfterViewInit, OnDestroy {
   }
 
   toggleFinancingDropdown(event: MouseEvent, hasOptions: boolean): void {
-    event.stopPropagation();
     this.cancelFinancingAttention();
     if (hasOptions) {
       this.financingDropdownOpen = !this.financingDropdownOpen;
@@ -443,7 +448,6 @@ export class NuevosPreciosComponent implements AfterViewInit, OnDestroy {
   }
 
   selectFinancing(option: CatalogFinancingOption, event: MouseEvent): void {
-    event.stopPropagation();
     this.cancelFinancingAttention();
     this.selectedFinancingKey = option.key;
     this.financingDropdownOpen = false;

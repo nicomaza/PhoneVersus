@@ -453,6 +453,17 @@
     overscroll-behavior: contain;
     touch-action: pan-y;
   }
+  :host .lp-modal .modal-header,
+  :host .lp-modal .modal-footer {
+    position: relative;
+    z-index: 3;
+    flex-shrink: 0;
+  }
+  :host .lp-modal .modal-body {
+    min-height: 0;
+    overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
+  }
   :host .lp-price-row.lp-cash-highlight {
     align-items: center;
     gap: 6px;
