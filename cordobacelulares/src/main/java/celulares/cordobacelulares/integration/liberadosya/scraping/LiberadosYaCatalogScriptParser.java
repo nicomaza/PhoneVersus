@@ -28,16 +28,20 @@ public class LiberadosYaCatalogScriptParser {
 
     private static final BigDecimal ONE_HUNDRED = new BigDecimal("100");
     private static final BigDecimal TRANSFER_DENOMINATOR = new BigDecimal("98");
-    private static final Pattern EXCHANGE_PATTERN = Pattern.compile("const\\s+exchange\\s*=\\s*(\\d+(?:\\.\\d+)?)\\s*;");
     private static final Pattern STOREFRONT_TITLES_PATTERN = Pattern.compile(
             "const\\s+storefrontPhoneTitles\\s*=\\s*(\\{.*?})\\s*;",
             Pattern.DOTALL
     );
 
     private final ObjectMapper objectMapper;
+    private final LiberadosYaPayableAmountsParser payableAmountsParser;
 
-    public LiberadosYaCatalogScriptParser(ObjectMapper objectMapper) {
+    public LiberadosYaCatalogScriptParser(
+            ObjectMapper objectMapper,
+            LiberadosYaPayableAmountsParser payableAmountsParser
+    ) {
         this.objectMapper = objectMapper;
+        this.payableAmountsParser = payableAmountsParser;
     }
 
     public ParsedCatalog parse(
@@ -61,7 +65,7 @@ public class LiberadosYaCatalogScriptParser {
             throw unsupported("El catalogo publicado esta vacio");
         }
 
-        BigDecimal exchange = exchange(appScript);
+        LiberadosYaPayableAmountsParser.PayableAmounts payableAmounts = payableAmountsParser.parse(appScript);
         validatePricingFormula(pricingScript);
         validateAppFormula(appScript);
         Map<Integer, String> storefrontTitles = storefrontTitles(appScript);
@@ -106,11 +110,11 @@ public class LiberadosYaCatalogScriptParser {
                     cashNode.decimalValue(),
                     currency,
                     ficha == null || ficha.isNull() ? objectMapper.createObjectNode() : ficha,
-                    exchange,
+                    payableAmounts,
                     extractedAt
             ));
         }
-        return new ParsedCatalog(List.copyOf(products), catalog.size(), retiredProducts, unpublishedProducts, exchange);
+        return new ParsedCatalog(List.copyOf(products), catalog.size(), retiredProducts, unpublishedProducts);
     }
 
     private LiberadosYaProduct product(
@@ -126,12 +130,16 @@ public class LiberadosYaCatalogScriptParser {
             BigDecimal cashCents,
             String currency,
             JsonNode ficha,
-            BigDecimal exchange,
+            LiberadosYaPayableAmountsParser.PayableAmounts payableAmounts,
             Instant extractedAt
     ) {
         String slug = slug(sourceName);
-        LiberadosYaPrices prices = prices(cashCents, currency, exchange);
-        Map<String, LiberadosYaPrices> variantPrices = variantPrices(ficha.path("colorPrices"), currency, exchange);
+        boolean roundUp = ficha.path("net7Pricing").asBoolean(false)
+                || ficha.path("net10Pricing").asBoolean(false);
+        LiberadosYaPrices prices = prices(cashCents, currency, payableAmounts, roundUp);
+        Map<String, LiberadosYaPrices> variantPrices = variantPrices(
+                ficha.path("colorPrices"), currency, payableAmounts, roundUp
+        );
         List<String> colors = colors(ficha, variantPrices);
         Map<String, Map<String, Object>> specifications = specifications(ficha.path("attributes"));
         Map<String, Object> summary = specifications.isEmpty()
@@ -225,18 +233,6 @@ public class LiberadosYaCatalogScriptParser {
         }
     }
 
-    private BigDecimal exchange(String appScript) {
-        Matcher matcher = EXCHANGE_PATTERN.matcher(appScript == null ? "" : appScript);
-        if (!matcher.find()) {
-            throw unsupported("No se pudo interpretar la constante exchange");
-        }
-        BigDecimal exchange = new BigDecimal(matcher.group(1));
-        if (exchange.signum() <= 0) {
-            throw unsupported("La constante exchange no es positiva");
-        }
-        return exchange;
-    }
-
     private void validatePricingFormula(String pricingScript) {
         String normalized = normalizedScript(pricingScript);
         require(normalized, "functioncurrentCash(product,color){returnproduct.colorPrices?.[color]??product.cash;}");
@@ -252,11 +248,15 @@ public class LiberadosYaCatalogScriptParser {
         require(normalized, "...(storefrontPhoneTitles[i]?{name:storefrontPhoneTitles[i]");
         require(normalized, "consthasPublicPrice=product=>Number.isFinite(product.cash)&&product.cash>0;");
         require(normalized, "functionquote(p,index,color){");
-        require(normalized, "constactive=currentCash(p,color);constcashArs=p.currency==='USD'?active*exchange:active;");
-        require(normalized, "constrounding=(p.net7Pricing||p.net10Pricing)?Math.ceil:Math.round;");
-        require(normalized, "consttransferArs=Math.ceil(cashArs*100/98);");
-        require(normalized, "mode.kind==='dollar'?rounding(cashArs/exchange)");
-        require(normalized, "mode.kind==='usdt'?rounding(transferArs/exchange)");
+        require(normalized, "constmode=options[index],active=Number(currentCash(p,color))||0;");
+        require(normalized, "constcents=lyPayableAmounts[p.currency]?.[active];");
+        require(normalized, "constcurrency=mode.kind==='dollar'?'USD':mode.kind==='usdt'?'USDT':'ARS';");
+        require(normalized, "if(!cents)return{mode,currency,total:NaN,installment:NaN};");
+        require(normalized, "constroundUp=p.net7Pricing||p.net10Pricing;");
+        require(normalized, "constrounding=roundUp?Math.ceil:Math.round;");
+        require(normalized, "constcashArs=cents[0],transferArs=Math.ceil(cashArs*100/98);");
+        require(normalized, "mode.kind==='dollar'?cents[roundUp?2:1]");
+        require(normalized, "mode.kind==='usdt'?cents[roundUp?4:3]");
     }
 
     private void require(String script, String expected) {
@@ -283,20 +283,41 @@ public class LiberadosYaCatalogScriptParser {
         return cash != null && cash.isNumber() && cash.decimalValue().signum() > 0;
     }
 
-    private LiberadosYaPrices prices(BigDecimal cashCents, String currency, BigDecimal exchange) {
-        BigDecimal arsCents = "USD".equals(currency) ? cashCents.multiply(exchange) : cashCents;
-        BigDecimal cashArs = amountFromCents(arsCents);
-        BigDecimal transferArs = amountFromCents(arsCents
+    private LiberadosYaPrices prices(
+            BigDecimal activePrice,
+            String currency,
+            LiberadosYaPayableAmountsParser.PayableAmounts payableAmounts,
+            boolean roundUp
+    ) {
+        LiberadosYaPayableAmountsParser.Amounts amounts = payableAmounts.find(currency, activePrice);
+        if (amounts == null || amounts.cashArs().signum() <= 0) {
+            return unavailablePrices();
+        }
+        BigDecimal cashArs = amountFromCents(amounts.cashArs());
+        BigDecimal transferArs = amountFromCents(amounts.cashArs()
                 .multiply(ONE_HUNDRED)
                 .divide(TRANSFER_DENOMINATOR, 0, RoundingMode.CEILING));
-        BigDecimal cashUsd = amountFromCents(arsCents.divide(exchange, 0, RoundingMode.HALF_UP));
+        BigDecimal dollarCents = roundUp ? amounts.dollarNet7Net10() : amounts.dollarGeneral();
+        BigDecimal cashUsd = dollarCents.signum() > 0 ? amountFromCents(dollarCents) : null;
         return new LiberadosYaPrices(
                 new LiberadosYaMoney(null, transferArs, cashArs, null, null, null),
                 new LiberadosYaMoney(null, null, cashUsd, null, null, null)
         );
     }
 
-    private Map<String, LiberadosYaPrices> variantPrices(JsonNode colorPrices, String currency, BigDecimal exchange) {
+    private LiberadosYaPrices unavailablePrices() {
+        return new LiberadosYaPrices(
+                new LiberadosYaMoney(null, null, null, null, null, null),
+                new LiberadosYaMoney(null, null, null, null, null, null)
+        );
+    }
+
+    private Map<String, LiberadosYaPrices> variantPrices(
+            JsonNode colorPrices,
+            String currency,
+            LiberadosYaPayableAmountsParser.PayableAmounts payableAmounts,
+            boolean roundUp
+    ) {
         if (colorPrices == null || colorPrices.isMissingNode() || colorPrices.isNull()) {
             return Map.of();
         }
@@ -307,7 +328,7 @@ public class LiberadosYaCatalogScriptParser {
         colorPrices.fields().forEachRemaining(entry -> {
             JsonNode value = entry.getValue();
             if (!entry.getKey().isBlank() && value.isNumber() && value.decimalValue().signum() > 0) {
-                result.put(entry.getKey(), prices(value.decimalValue(), currency, exchange));
+                result.put(entry.getKey(), prices(value.decimalValue(), currency, payableAmounts, roundUp));
             }
         });
         return Map.copyOf(result);
@@ -430,8 +451,7 @@ public class LiberadosYaCatalogScriptParser {
             List<LiberadosYaProduct> products,
             int sourceProducts,
             int retiredProducts,
-            int unpublishedProducts,
-            BigDecimal exchange
+            int unpublishedProducts
     ) {
     }
 }

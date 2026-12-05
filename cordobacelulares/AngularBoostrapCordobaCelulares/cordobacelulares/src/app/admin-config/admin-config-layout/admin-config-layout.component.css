@@ -105,6 +105,10 @@
   margin-bottom: 22px;
   padding-bottom: 18px;
   border-bottom: 1px solid #dfe3ea;
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 20px;
 }
 
 .admin-header h2 {
@@ -127,6 +131,26 @@
   font-weight: 800;
   text-transform: uppercase;
   letter-spacing: .08em;
+}
+
+.public-price-link {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  margin-top: 4px;
+  padding: 8px 10px;
+  border-radius: 7px;
+  color: #475569;
+  font-size: .88rem;
+  font-weight: 700;
+  text-decoration: none;
+}
+
+.public-price-link:hover,
+.public-price-link:focus-visible {
+  background: #e9edf3;
+  color: #111827;
 }
 
 .mobile-bar,
@@ -187,5 +211,17 @@
 
   .admin-main {
     padding: 18px 14px 28px;
+  }
+
+  .admin-header {
+    align-items: flex-start;
+    gap: 10px;
+  }
+
+  .public-price-link {
+    max-width: 112px;
+    padding: 7px;
+    font-size: .8rem;
+    line-height: 1.2;
   }
 }

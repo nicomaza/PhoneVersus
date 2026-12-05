@@ -1,4 +1,5 @@
 celulares\cordobacelulares\dtos\tiendaporte\external\TiendaPorteProductSpecsResponse$Section.class
+celulares\cordobacelulares\integration\liberadosya\scraping\LiberadosYaPayableAmountsParser$PayableAmounts.class
 celulares\cordobacelulares\dtos\seo\PorteBulkPublishDtos$ErrorDetail.class
 celulares\cordobacelulares\dtos\tiendaporte\admin\AdminCatalogPageResponse.class
 celulares\cordobacelulares\services\TiendaPorteCredentialService.class
@@ -40,6 +41,7 @@ celulares\cordobacelulares\services\implement\WhatsappService.class
 celulares\cordobacelulares\controller\SupplierSheetController.class
 celulares\cordobacelulares\integration\liberadosya\exception\LiberadosYaExceptionHandler.class
 celulares\cordobacelulares\services\SeoProductMediaStorage$StoredMedia.class
+celulares\cordobacelulares\integration\liberadosya\scraping\LiberadosYaPayableAmountsParser.class
 celulares\cordobacelulares\services\implement\BombaiComparativaService$MatchProjection.class
 celulares\cordobacelulares\dtos\seo\PublishedProductContent$Image.class
 celulares\cordobacelulares\controller\SeoDiscoveryController.class
@@ -324,6 +326,7 @@ celulares\cordobacelulares\services\implement\CatalogVariantIdentity$VariantKey.
 celulares\cordobacelulares\dtos\seo\PorteProductSyncDtos.class
 celulares\cordobacelulares\dtos\whatsapp\MessageBodyDto.class
 celulares\cordobacelulares\dtos\tiendaporte\external\TiendaPorteSessionUser.class
+celulares\cordobacelulares\integration\liberadosya\scraping\LiberadosYaPayableAmountsParser$Amounts.class
 celulares\cordobacelulares\controller\PublicProductContentController$PublishedFeaturesResponse.class
 celulares\cordobacelulares\integration\liberadosya\dto\LiberadosYaMoney.class
 celulares\cordobacelulares\config\BombaiSecurityProperties.class

@@ -25,7 +25,13 @@ class LiberadosYaCatalogScriptParserTest {
             """;
 
     private static final String APP = """
-            const exchange = 1700;
+            const lyPayableAmounts = {
+              "ARS": {
+                "17000000":[17000000,10000,10001,10205,10206],
+                "18000000":[18000000,10588,10589,10805,10806]
+              },
+              "USD": {"10000":[17000000,10000,10001,10205,10206]}
+            };
             const storefrontPhoneTitles={"0":"Xiaomi Redmi Note 14 Pro 5G 256GB 8RAM"};
             const products = window.catalogo.map(([category,sourceName,cash,currency],i)=>({
               id:i,category,sourceName,name:sourceName,cash,currency,
@@ -35,16 +41,23 @@ class LiberadosYaCatalogScriptParserTest {
             }));
             const hasPublicPrice=product=>Number.isFinite(product.cash)&&product.cash>0;
             function quote(p,index,color) {
-              const mode=options[index];
-              const active=currentCash(p,color);const cashArs=p.currency==='USD'?active*exchange:active;
-              const rounding=(p.net7Pricing||p.net10Pricing)?Math.ceil:Math.round;
-              const transferArs=Math.ceil(cashArs*100/98);
-              const total=mode.net?rounding((mode.base==='transfer'?transferArs:cashArs)/mode.net):mode.kind==='dollar'?rounding(cashArs/exchange):mode.kind==='usdt'?rounding(transferArs/exchange):mode.kind==='transfer'?transferArs:cashArs;
-              return total;
+              const mode=options[index], active=Number(currentCash(p,color))||0;
+              const cents=lyPayableAmounts[p.currency]?.[active];
+              const currency=mode.kind==='dollar'?'USD':mode.kind==='usdt'?'USDT':'ARS';
+              if(!cents)return {mode,currency,total:NaN,installment:NaN};
+              const roundUp=p.net7Pricing||p.net10Pricing;
+              const rounding=roundUp?Math.ceil:Math.round;
+              const cashArs=cents[0],transferArs=Math.ceil(cashArs*100/98);
+              const total=mode.net?rounding((mode.base==='transfer'?transferArs:cashArs)/mode.net):mode.kind==='dollar'?cents[roundUp?2:1]:mode.kind==='usdt'?cents[roundUp?4:3]:mode.kind==='transfer'?transferArs:cashArs;
+              return {mode,currency,total,installment:Math.round(total/mode.count)};
             }
             """;
 
-    private final LiberadosYaCatalogScriptParser parser = new LiberadosYaCatalogScriptParser(new ObjectMapper());
+    private final ObjectMapper objectMapper = new ObjectMapper();
+    private final LiberadosYaCatalogScriptParser parser = new LiberadosYaCatalogScriptParser(
+            objectMapper,
+            new LiberadosYaPayableAmountsParser(objectMapper)
+    );
 
     @Test
     void extractsPublishedProductsTitlesVariantsAndRealArsUsdQuotesFromCents() {
@@ -60,8 +73,9 @@ class LiberadosYaCatalogScriptParserTest {
                 window.fichas = [
                   {
                     "attributes":[["Memoria RAM física","8 GB"],["Almacenamiento","256 GB"]],
-                    "colors":["Black","Blue"],
-                    "colorPrices":{"Black":17000000,"Blue":18000000},
+                    "colors":["Black","Blue","Red"],
+                    "colorPrices":{"Black":17000000,"Blue":18000000,"Red":19000000},
+                    "net7Pricing":true,
                     "image":"/images/redmi.webp"
                   },
                   {"retiredFromStorefront":true},
@@ -81,12 +95,13 @@ class LiberadosYaCatalogScriptParserTest {
         assertThat(xiaomi.getNombre()).isEqualTo("Xiaomi Redmi Note 14 Pro 5G 256GB 8RAM");
         assertThat(xiaomi.getPrecios().getArs().getEfectivo()).isEqualByComparingTo("170000.00");
         assertThat(xiaomi.getPrecios().getArs().getActual()).isEqualByComparingTo("173469.39");
-        assertThat(xiaomi.getPrecios().getUsd().getEfectivo()).isEqualByComparingTo("100.00");
-        assertThat(xiaomi.getPreciosPorVariante()).containsOnlyKeys("Black", "Blue");
+        assertThat(xiaomi.getPrecios().getUsd().getEfectivo()).isEqualByComparingTo("100.01");
+        assertThat(xiaomi.getPreciosPorVariante()).containsOnlyKeys("Black", "Blue", "Red");
         assertThat(xiaomi.getPreciosPorVariante().get("Blue").getArs().getEfectivo())
                 .isEqualByComparingTo("180000.00");
         assertThat(xiaomi.getPreciosPorVariante().get("Blue").getUsd().getEfectivo())
-                .isEqualByComparingTo("105.88");
+                .isEqualByComparingTo("105.89");
+        assertThat(xiaomi.getPreciosPorVariante().get("Red").getArs().getEfectivo()).isNull();
         assertThat(xiaomi.getEspecificaciones().get("Ficha tecnica"))
                 .containsEntry("Memoria RAM física", "8 GB");
 

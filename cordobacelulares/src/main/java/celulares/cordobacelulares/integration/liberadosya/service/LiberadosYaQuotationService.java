@@ -5,6 +5,7 @@ import celulares.cordobacelulares.integration.liberadosya.dto.LiberadosYaQuotati
 import celulares.cordobacelulares.integration.liberadosya.dto.LiberadosYaQuotationResponse.MarkupByTransferScheme;
 import celulares.cordobacelulares.integration.liberadosya.dto.LiberadosYaQuotationResponse.UpdateStatus;
 import celulares.cordobacelulares.integration.liberadosya.exception.LiberadosYaIntegrationException;
+import celulares.cordobacelulares.integration.liberadosya.scraping.LiberadosYaPayableAmountsParser;
 import celulares.cordobacelulares.utils.TiendaPorteDiagnostics;
 import org.jsoup.Jsoup;
 import org.jsoup.nodes.Document;
@@ -38,7 +39,7 @@ public class LiberadosYaQuotationService {
     private static final Logger LOGGER = LoggerFactory.getLogger(LiberadosYaQuotationService.class);
     private static final Duration CACHE_TTL = Duration.ofHours(6);
     private static final int MAX_HTML_LENGTH = 2_000_000;
-    private static final int MAX_SCRIPT_LENGTH = 2_000_000;
+    private static final int MAX_SCRIPT_LENGTH = 4_000_000;
     private static final String USER_AGENT = "CordobaCelulares-LiberadosYaQuotations/1.0";
     private static final String NUMBER = "(?:\\d+(?:\\.\\d*)?|\\.\\d+)";
     private static final MathContext CALCULATION_CONTEXT = MathContext.DECIMAL128;
@@ -56,18 +57,23 @@ public class LiberadosYaQuotationService {
     private static final Pattern OPTION_BASE_PATTERN = Pattern.compile("base\\s*:\\s*(['\"])(.*?)\\1");
     private static final Pattern QUOTE_FUNCTION_PATTERN = Pattern.compile("function\\s+quote\\s*\\([^)]*\\)\\s*\\{");
     private static final Pattern TRANSFER_PATTERN = Pattern.compile(
-            "consttransferArs=Math\\.ceil\\(cashArs\\*(" + NUMBER + ")/(" + NUMBER + ")\\);"
+            "transferArs=Math\\.ceil\\(cashArs\\*(" + NUMBER + ")/(" + NUMBER + ")\\);"
     );
 
     private final LiberadosYaProperties properties;
+    private final LiberadosYaPayableAmountsParser payableAmountsParser;
     private final HttpClient httpClient;
     private final Object refreshLock = new Object();
 
     private volatile Snapshot lastValid;
     private volatile Instant lastAttemptAt;
 
-    public LiberadosYaQuotationService(LiberadosYaProperties properties) {
+    public LiberadosYaQuotationService(
+            LiberadosYaProperties properties,
+            LiberadosYaPayableAmountsParser payableAmountsParser
+    ) {
         this.properties = properties;
+        this.payableAmountsParser = payableAmountsParser;
         this.httpClient = HttpClient.newBuilder()
                 .connectTimeout(Duration.ofSeconds(Math.max(1, properties.getConnectTimeoutSeconds())))
                 .followRedirects(HttpClient.Redirect.NORMAL)
@@ -159,9 +165,8 @@ public class LiberadosYaQuotationService {
     }
 
     private ParsedQuotation parseScript(String script) {
-        BigDecimal exchange = numericConstant(script, "exchange");
+        payableAmountsParser.parse(script);
         BigDecimal settlement = settlement(script);
-        validatePositive("exchange", exchange);
         validateNet("settlement", settlement);
 
         Map<String, PaymentOption> options = paymentOptions(script, settlement);
@@ -170,14 +175,13 @@ public class LiberadosYaQuotationService {
         requireKind(options, "transferencia en pesos", "transfer", 1);
         requireKind(options, "usdt criptomoneda", "usdt", 1);
         PaymentOption tarjeta1 = requireNet(options, "tarjeta 1 pago", 1, "transfer");
-        PaymentOption qr1 = requireNet(options, "qr 1 pago", 1, null);
+        PaymentOption qr1 = requireNet(options, "qr 1 pago", 1, "transfer");
         PaymentOption planZ3 = requireNet(options, "plan z 3 pagos", 3, "transfer");
         PaymentOption tarjeta3 = requireNet(options, "tarjeta 3 cuotas", 3, "transfer");
         PaymentOption tarjeta6 = requireNet(options, "tarjeta 6 cuotas", 6, "transfer");
 
         BigDecimal transferMultiplier = validateQuoteFormula(script);
         return new ParsedQuotation(
-                exchange,
                 markupByScheme(transferMultiplier, BigDecimal.ONE),
                 markupByScheme(baseMultiplier(tarjeta1, transferMultiplier), tarjeta1.net()),
                 markupByScheme(baseMultiplier(qr1, transferMultiplier), qr1.net()),
@@ -185,17 +189,6 @@ public class LiberadosYaQuotationService {
                 markupByScheme(baseMultiplier(tarjeta3, transferMultiplier), tarjeta3.net()),
                 markupByScheme(baseMultiplier(tarjeta6, transferMultiplier), tarjeta6.net())
         );
-    }
-
-    private BigDecimal numericConstant(String script, String name) {
-        Pattern pattern = Pattern.compile(
-                "const\\s+" + Pattern.quote(name) + "\\s*=\\s*(" + NUMBER + ")\\s*;"
-        );
-        Matcher matcher = pattern.matcher(script);
-        if (!matcher.find()) {
-            throw unsupported("No se pudo interpretar la constante " + name);
-        }
-        return new BigDecimal(matcher.group(1));
     }
 
     private BigDecimal settlement(String script) {
@@ -255,16 +248,20 @@ public class LiberadosYaQuotationService {
         String quoteBody = quoteFunctionBody(script)
                 .replaceAll("\\s+", "")
                 .replace('"', '\'');
-        requireFormula(quoteBody, "constmode=options[index];");
-        requireFormula(quoteBody, "constactive=currentCash(p,color);constcashArs=p.currency==='USD'?active*exchange:active;");
-        requireFormula(quoteBody, "constrounding=(p.net7Pricing||p.net10Pricing)?Math.ceil:Math.round;");
+        requireFormula(quoteBody, "constmode=options[index],active=Number(currentCash(p,color))||0;");
+        requireFormula(quoteBody, "constcents=lyPayableAmounts[p.currency]?.[active];");
+        requireFormula(quoteBody, "constcurrency=mode.kind==='dollar'?'USD':mode.kind==='usdt'?'USDT':'ARS';");
+        requireFormula(quoteBody, "if(!cents)return{mode,currency,total:NaN,installment:NaN};");
+        requireFormula(quoteBody, "constroundUp=p.net7Pricing||p.net10Pricing;");
+        requireFormula(quoteBody, "constrounding=roundUp?Math.ceil:Math.round;");
+        requireFormula(quoteBody, "constcashArs=cents[0],transferArs=Math.ceil(cashArs*100/98);");
         Matcher transferMatcher = TRANSFER_PATTERN.matcher(quoteBody);
         if (!transferMatcher.find()) {
             throw unsupported("Cambio no soportado en la formula de transferencia");
         }
         requireFormula(
                 quoteBody,
-                "consttotal=mode.net?rounding((mode.base==='transfer'?transferArs:cashArs)/mode.net):mode.kind==='dollar'?rounding(cashArs/exchange):mode.kind==='usdt'?rounding(transferArs/exchange):mode.kind==='transfer'?transferArs:cashArs;"
+                "consttotal=mode.net?rounding((mode.base==='transfer'?transferArs:cashArs)/mode.net):mode.kind==='dollar'?cents[roundUp?2:1]:mode.kind==='usdt'?cents[roundUp?4:3]:mode.kind==='transfer'?transferArs:cashArs;"
         );
         BigDecimal numerator = new BigDecimal(transferMatcher.group(1));
         BigDecimal denominator = new BigDecimal(transferMatcher.group(2));
@@ -362,7 +359,7 @@ public class LiberadosYaQuotationService {
                 status,
                 status != UpdateStatus.CURRENT,
                 snapshot == null ? null : snapshot.sourceAppJsUrl(),
-                quotation == null ? null : quotation.dolarBillete(),
+                null,
                 null,
                 quotation == null ? null : quotation.transferencia(),
                 quotation == null ? null : quotation.tarjeta1Pago(),
@@ -433,12 +430,6 @@ public class LiberadosYaQuotationService {
         return matcher.find() ? matcher.group(matcher.groupCount()) : null;
     }
 
-    private void validatePositive(String label, BigDecimal value) {
-        if (value.signum() <= 0) {
-            throw unsupported(label + " debe ser positivo");
-        }
-    }
-
     private void validateNet(String label, BigDecimal value) {
         if (value.signum() <= 0 || value.compareTo(BigDecimal.ONE) > 0) {
             throw unsupported(label + " esta fuera del rango permitido");
@@ -465,7 +456,6 @@ public class LiberadosYaQuotationService {
     }
 
     private record ParsedQuotation(
-            BigDecimal dolarBillete,
             MarkupByTransferScheme transferencia,
             MarkupByTransferScheme tarjeta1Pago,
             MarkupByTransferScheme qr1Pago,
