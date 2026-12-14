@@ -26,8 +26,13 @@ import java.util.regex.Pattern;
 @Component
 public class LiberadosYaCatalogScriptParser {
 
-    private static final BigDecimal ONE_HUNDRED = new BigDecimal("100");
-    private static final BigDecimal TRANSFER_DENOMINATOR = new BigDecimal("98");
+    private static final java.util.Set<String> NEW_PHONE_CATEGORIES = java.util.Set.of(
+            "Samsung", "Xiaomi", "Motorola", "Infinix", "Google", "iPhone", "Realme", "Otros celulares"
+    );
+    private static final Pattern NON_NEW_PHONE_PATTERN = Pattern.compile(
+            "\\b(?:usad[oa]s?|seminuev[oa]s?|AS IS|tablet|pad|tab|ipad|buds|airpods|watch|cargador|adaptador|funda|cable)\\b",
+            Pattern.CASE_INSENSITIVE
+    );
     private static final Pattern STOREFRONT_TITLES_PATTERN = Pattern.compile(
             "const\\s+storefrontPhoneTitles\\s*=\\s*(\\{.*?})\\s*;",
             Pattern.DOTALL
@@ -66,8 +71,8 @@ public class LiberadosYaCatalogScriptParser {
         }
 
         LiberadosYaPayableAmountsParser.PayableAmounts payableAmounts = payableAmountsParser.parse(appScript);
-        validatePricingFormula(pricingScript);
-        validateAppFormula(appScript);
+        PricingMode pricingMode = pricingMode(pricingScript);
+        validateAppFormula(appScript, payableAmounts);
         Map<Integer, String> storefrontTitles = storefrontTitles(appScript);
 
         List<LiberadosYaProduct> products = new ArrayList<>();
@@ -111,6 +116,7 @@ public class LiberadosYaCatalogScriptParser {
                     currency,
                     ficha == null || ficha.isNull() ? objectMapper.createObjectNode() : ficha,
                     payableAmounts,
+                    pricingMode,
                     extractedAt
             ));
         }
@@ -131,6 +137,7 @@ public class LiberadosYaCatalogScriptParser {
             String currency,
             JsonNode ficha,
             LiberadosYaPayableAmountsParser.PayableAmounts payableAmounts,
+            PricingMode pricingMode,
             Instant extractedAt
     ) {
         String slug = slug(sourceName);
@@ -138,7 +145,8 @@ public class LiberadosYaCatalogScriptParser {
                 || ficha.path("net10Pricing").asBoolean(false);
         LiberadosYaPrices prices = prices(cashCents, currency, payableAmounts, roundUp);
         Map<String, LiberadosYaPrices> variantPrices = variantPrices(
-                ficha.path("colorPrices"), currency, payableAmounts, roundUp
+                ficha.path("colorPrices"), cashCents, currency, payableAmounts, roundUp,
+                pricingMode == PricingMode.NEW_PHONE_BASE_PRICE && isNewPhone(category, sourceName)
         );
         List<String> colors = colors(ficha, variantPrices);
         Map<String, Map<String, Object>> specifications = specifications(ficha.path("attributes"));
@@ -183,19 +191,20 @@ public class LiberadosYaCatalogScriptParser {
     }
 
     private JsonNode assignedArray(String script, String variable) {
-        if (script == null) {
-            throw unsupported(variable + ".js no fue descargado");
+        String source = script == null ? "" : script;
+        Matcher matcher = Pattern.compile("\\bwindow\\." + Pattern.quote(variable) + "\\s*=").matcher(source);
+        if (!matcher.find()) {
+            throw unsupported("No se pudo interpretar window." + variable);
         }
-        Pattern pattern = Pattern.compile(
-                "^\\s*window\\." + Pattern.quote(variable) + "\\s*=\\s*(\\[.*])\\s*;?\\s*$",
-                Pattern.DOTALL
-        );
-        Matcher matcher = pattern.matcher(script);
-        if (!matcher.matches()) {
+        int start = matcher.end();
+        while (start < source.length() && Character.isWhitespace(source.charAt(start))) {
+            start++;
+        }
+        if (start >= source.length() || source.charAt(start) != '[') {
             throw unsupported("No se pudo interpretar window." + variable);
         }
         try {
-            JsonNode value = objectMapper.readTree(matcher.group(1));
+            JsonNode value = objectMapper.readTree(balancedArray(source, start, variable));
             if (value == null || !value.isArray()) {
                 throw unsupported("window." + variable + " no es un arreglo");
             }
@@ -208,7 +217,7 @@ public class LiberadosYaCatalogScriptParser {
     private Map<Integer, String> storefrontTitles(String appScript) {
         Matcher matcher = STOREFRONT_TITLES_PATTERN.matcher(appScript == null ? "" : appScript);
         if (!matcher.find()) {
-            throw unsupported("No se pudo interpretar storefrontPhoneTitles");
+            return Map.of();
         }
         try {
             JsonNode titles = objectMapper.readTree(matcher.group(1));
@@ -233,30 +242,27 @@ public class LiberadosYaCatalogScriptParser {
         }
     }
 
-    private void validatePricingFormula(String pricingScript) {
+    private PricingMode pricingMode(String pricingScript) {
         String normalized = normalizedScript(pricingScript);
-        require(normalized, "functioncurrentCash(product,color){returnproduct.colorPrices?.[color]??product.cash;}");
+        if (normalized.contains("functioncurrentCash(product,color){returnproduct.colorPrices?.[color]??product.cash;}")) {
+            return PricingMode.LEGACY_VARIANT_PRICE;
+        }
+        if (normalized.contains("functioncurrentCash(product,color){returnnewPhonePalette(product)?product.cash:(product.colorPrices?.[color]??product.cash);}")) {
+            require(normalized, "!['Samsung','Xiaomi','Motorola','Infinix','Google','iPhone','Realme','Otroscelulares'].includes(p.category)");
+            require(normalized, "return!/\\b(?:usad[oa]s?|seminuev[oa]s?|ASIS|tablet|pad|tab|ipad|buds|airpods|watch|cargador|adaptador|funda|cable)\\b/i.test(name);");
+            return PricingMode.NEW_PHONE_BASE_PRICE;
+        }
+        throw unsupported("Cambio no reconocido en currentCash de pricing.js");
     }
 
-    private void validateAppFormula(String appScript) {
+    private void validateAppFormula(
+            String appScript,
+            LiberadosYaPayableAmountsParser.PayableAmounts payableAmounts
+    ) {
         String normalized = normalizedScript(appScript).replace('"', '\'');
-        require(normalized, "constproducts=window.catalogo.map(([category,sourceName,cash,currency],i)=>({");
-        require(normalized, "id:i,category,sourceName");
-        require(normalized, "cash,currency");
-        require(normalized, "...window.fichas[i]");
         require(normalized, "...(window.fichas[i]?.retiredFromStorefront===true?{cash:null}:{})");
-        require(normalized, "...(storefrontPhoneTitles[i]?{name:storefrontPhoneTitles[i]");
         require(normalized, "consthasPublicPrice=product=>Number.isFinite(product.cash)&&product.cash>0;");
-        require(normalized, "functionquote(p,index,color){");
-        require(normalized, "constmode=options[index],active=Number(currentCash(p,color))||0;");
-        require(normalized, "constcents=lyPayableAmounts[p.currency]?.[active];");
-        require(normalized, "constcurrency=mode.kind==='dollar'?'USD':mode.kind==='usdt'?'USDT':'ARS';");
-        require(normalized, "if(!cents)return{mode,currency,total:NaN,installment:NaN};");
-        require(normalized, "constroundUp=p.net7Pricing||p.net10Pricing;");
-        require(normalized, "constrounding=roundUp?Math.ceil:Math.round;");
-        require(normalized, "constcashArs=cents[0],transferArs=Math.ceil(cashArs*100/98);");
-        require(normalized, "mode.kind==='dollar'?cents[roundUp?2:1]");
-        require(normalized, "mode.kind==='usdt'?cents[roundUp?4:3]");
+        payableAmountsParser.validateQuoteFormula(appScript, payableAmounts.structure());
     }
 
     private void require(String script, String expected) {
@@ -291,13 +297,11 @@ public class LiberadosYaCatalogScriptParser {
     ) {
         LiberadosYaPayableAmountsParser.Amounts amounts = payableAmounts.find(currency, activePrice);
         if (amounts == null || amounts.cashArs().signum() <= 0) {
-            return unavailablePrices();
+            throw unsupported("No hay importes confiables para " + currency + " " + activePrice);
         }
         BigDecimal cashArs = amountFromCents(amounts.cashArs());
-        BigDecimal transferArs = amountFromCents(amounts.cashArs()
-                .multiply(ONE_HUNDRED)
-                .divide(TRANSFER_DENOMINATOR, 0, RoundingMode.CEILING));
-        BigDecimal dollarCents = roundUp ? amounts.dollarNet7Net10() : amounts.dollarGeneral();
+        BigDecimal transferArs = amountFromCents(amounts.transferArs());
+        BigDecimal dollarCents = amounts.dollarCents(roundUp);
         BigDecimal cashUsd = dollarCents.signum() > 0 ? amountFromCents(dollarCents) : null;
         return new LiberadosYaPrices(
                 new LiberadosYaMoney(null, transferArs, cashArs, null, null, null),
@@ -305,18 +309,13 @@ public class LiberadosYaCatalogScriptParser {
         );
     }
 
-    private LiberadosYaPrices unavailablePrices() {
-        return new LiberadosYaPrices(
-                new LiberadosYaMoney(null, null, null, null, null, null),
-                new LiberadosYaMoney(null, null, null, null, null, null)
-        );
-    }
-
     private Map<String, LiberadosYaPrices> variantPrices(
             JsonNode colorPrices,
+            BigDecimal baseActivePrice,
             String currency,
             LiberadosYaPayableAmountsParser.PayableAmounts payableAmounts,
-            boolean roundUp
+            boolean roundUp,
+            boolean useBasePrice
     ) {
         if (colorPrices == null || colorPrices.isMissingNode() || colorPrices.isNull()) {
             return Map.of();
@@ -328,7 +327,8 @@ public class LiberadosYaCatalogScriptParser {
         colorPrices.fields().forEachRemaining(entry -> {
             JsonNode value = entry.getValue();
             if (!entry.getKey().isBlank() && value.isNumber() && value.decimalValue().signum() > 0) {
-                result.put(entry.getKey(), prices(value.decimalValue(), currency, payableAmounts, roundUp));
+                BigDecimal activePrice = useBasePrice ? baseActivePrice : value.decimalValue();
+                result.put(entry.getKey(), prices(activePrice, currency, payableAmounts, roundUp));
             }
         });
         return Map.copyOf(result);
@@ -336,6 +336,43 @@ public class LiberadosYaCatalogScriptParser {
 
     private BigDecimal amountFromCents(BigDecimal cents) {
         return cents.movePointLeft(2).setScale(2, RoundingMode.HALF_UP);
+    }
+
+    private boolean isNewPhone(String category, String sourceName) {
+        String normalizedName = sourceName == null ? "" : sourceName.replaceAll("(?i)con cargador", "");
+        return NEW_PHONE_CATEGORIES.contains(category) && !NON_NEW_PHONE_PATTERN.matcher(normalizedName).find();
+    }
+
+    private String balancedArray(String source, int start, String variable) {
+        int depth = 0;
+        boolean inString = false;
+        boolean escaped = false;
+        char quote = 0;
+        for (int index = start; index < source.length(); index++) {
+            char current = source.charAt(index);
+            if (inString) {
+                if (escaped) {
+                    escaped = false;
+                } else if (current == '\\') {
+                    escaped = true;
+                } else if (current == quote) {
+                    inString = false;
+                }
+                continue;
+            }
+            if (current == '\'' || current == '"') {
+                inString = true;
+                quote = current;
+            } else if (current == '[') {
+                depth++;
+            } else if (current == ']') {
+                depth--;
+                if (depth == 0) {
+                    return source.substring(start, index + 1);
+                }
+            }
+        }
+        throw unsupported("window." + variable + " esta incompleto");
     }
 
     private List<String> colors(JsonNode ficha, Map<String, LiberadosYaPrices> variantPrices) {
@@ -445,6 +482,11 @@ public class LiberadosYaCatalogScriptParser {
 
     private LiberadosYaIntegrationException unsupported(String message) {
         return new LiberadosYaIntegrationException(message);
+    }
+
+    private enum PricingMode {
+        LEGACY_VARIANT_PRICE,
+        NEW_PHONE_BASE_PRICE
     }
 
     public record ParsedCatalog(

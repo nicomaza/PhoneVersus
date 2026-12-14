@@ -51,6 +51,7 @@ export interface LiberadosYaMarkupByTransferScheme {
 }
 
 export type LiberadosYaQuotationStatus = 'CURRENT' | 'STALE' | 'UNAVAILABLE';
+export type LiberadosYaQuotationOrigin = 'PUBLICADA' | 'ESTIMADA' | 'NO_DISPONIBLE';
 
 export interface LiberadosYaQuotationResponse {
   obtainedAt: ApiDateValue;
@@ -60,6 +61,8 @@ export interface LiberadosYaQuotationResponse {
   sourceAppJsUrl: string | null;
   dolarBillete: number | null;
   usdt: number | null;
+  dolarBilleteOrigen: LiberadosYaQuotationOrigin;
+  usdtOrigen: LiberadosYaQuotationOrigin;
   transferencia: LiberadosYaMarkupByTransferScheme | null;
   tarjeta1Pago: LiberadosYaMarkupByTransferScheme | null;
   qr1Pago: LiberadosYaMarkupByTransferScheme | null;

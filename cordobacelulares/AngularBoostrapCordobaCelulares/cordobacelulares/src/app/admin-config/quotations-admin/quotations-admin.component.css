@@ -202,6 +202,14 @@ button:disabled {
   background: #f8fafc;
 }
 
+.quotation-origin {
+  display: block;
+  margin-top: 2px;
+  color: #64748b;
+  font-size: .7rem;
+  font-weight: 700;
+}
+
 .markup-values {
   display: flex;
   flex-wrap: wrap;

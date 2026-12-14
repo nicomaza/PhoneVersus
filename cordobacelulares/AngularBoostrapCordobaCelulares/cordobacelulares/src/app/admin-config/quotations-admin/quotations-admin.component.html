@@ -51,6 +51,7 @@
             <td class="competition-cell">
               <span *ngIf="competitionLoading" class="cell-status">Cargando…</span>
               <strong *ngIf="!competitionLoading">{{ formatMoney(competition?.dolarBillete) }}</strong>
+              <small *ngIf="!competitionLoading && competition?.dolarBilleteOrigen === 'ESTIMADA'" class="quotation-origin">Estimado</small>
             </td>
             <td class="own-value-cell">
               <label class="sr-only" for="dolarBillete">Tu cotización de dólar billete</label>
@@ -67,6 +68,7 @@
             <td class="competition-cell">
               <span *ngIf="competitionLoading" class="cell-status">Cargando…</span>
               <strong *ngIf="!competitionLoading">{{ formatMoney(competition?.usdt) }}</strong>
+              <small *ngIf="!competitionLoading && competition?.usdtOrigen === 'ESTIMADA'" class="quotation-origin">Estimado</small>
             </td>
             <td class="own-value-cell">
               <label class="sr-only" for="usdt">Tu cotización de USDT</label>

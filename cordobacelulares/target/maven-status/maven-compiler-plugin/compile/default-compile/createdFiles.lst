@@ -44,6 +44,7 @@ celulares\cordobacelulares\services\SeoProductMediaStorage$StoredMedia.class
 celulares\cordobacelulares\integration\liberadosya\scraping\LiberadosYaPayableAmountsParser.class
 celulares\cordobacelulares\services\implement\BombaiComparativaService$MatchProjection.class
 celulares\cordobacelulares\dtos\seo\PublishedProductContent$Image.class
+celulares\cordobacelulares\integration\liberadosya\service\LiberadosYaQuotationService$ProductSample.class
 celulares\cordobacelulares\controller\SeoDiscoveryController.class
 celulares\cordobacelulares\dtos\seo\ProductContentAdminDtos$SaveRequest.class
 celulares\cordobacelulares\dtos\phonedto\OnePhoneDto.class
@@ -52,6 +53,7 @@ celulares\cordobacelulares\integration\liberadosya\exception\LiberadosYaExceptio
 celulares\cordobacelulares\services\implement\TiendaPortePriceCalculator.class
 celulares\cordobacelulares\services\SeoProductContentService$PorteBulkPublishPlan.class
 celulares\cordobacelulares\config\SupplierSheetProperties.class
+celulares\cordobacelulares\integration\liberadosya\dto\LiberadosYaQuotationResponse$QuotationOrigin.class
 celulares\cordobacelulares\config\SpringDocConfig.class
 celulares\cordobacelulares\services\implement\TiendaPorteCatalogCacheService$CatalogCacheSnapshot.class
 celulares\cordobacelulares\integration\liberadosya\scraping\LiberadosYaProductImageSanitizer$AcceptedImage.class
@@ -190,6 +192,7 @@ celulares\cordobacelulares\exceptions\ApiInternalException.class
 celulares\cordobacelulares\dtos\tiendaporte\external\TiendaPorteProductSpecsResponse$Source.class
 celulares\cordobacelulares\dtos\tiendaporte\comparativa\BombaiComparativaMinePricesResponse.class
 celulares\cordobacelulares\integration\liberadosya\scraping\LiberadosYaSpecificationParser.class
+celulares\cordobacelulares\integration\liberadosya\scraping\LiberadosYaPayableAmountsParser$Structure.class
 celulares\cordobacelulares\services\SeoPorteSyncService$CandidateBuilder.class
 celulares\cordobacelulares\entities\BrandEntity.class
 celulares\cordobacelulares\config\GlobalExceptionHandler.class
@@ -247,6 +250,7 @@ celulares\cordobacelulares\services\SeoProductMediaStorage$DetectedImage.class
 celulares\cordobacelulares\integration\liberadosya\scraping\LiberadosYaScrapingClient$Asset.class
 celulares\cordobacelulares\controller\HomeBannerMediaController.class
 celulares\cordobacelulares\dtos\suppliersheet\SupplierSheetPreviewResponse.class
+celulares\cordobacelulares\integration\liberadosya\scraping\LiberadosYaCatalogScriptParser$PricingMode.class
 celulares\cordobacelulares\integration\liberadosya\scraping\LiberadosYaProductImageSanitizer$ExtractionResult.class
 celulares\cordobacelulares\services\implement\TiendaPorteServiceImpl$ModelAccumulator.class
 celulares\cordobacelulares\integration\liberadosya\matching\LiberadosYaProductMatcher.class
@@ -285,6 +289,7 @@ celulares\cordobacelulares\config\MappersConfig.class
 celulares\cordobacelulares\integration\liberadosya\service\LiberadosYaCatalogService$2.class
 celulares\cordobacelulares\dtos\tiendaporte\comparativa\BombaiComparativaDifferencesResponse.class
 celulares\cordobacelulares\dtos\tiendaporte\comparativa\BombaiComparativaComparisonResponse.class
+celulares\cordobacelulares\integration\liberadosya\service\LiberadosYaQuotationService$ReferenceRates.class
 celulares\cordobacelulares\integration\liberadosya\store\LiberadosYaCatalogState.class
 celulares\cordobacelulares\services\implement\TiendaPorteAuthService.class
 celulares\cordobacelulares\services\SeoCatalogService$CatalogCandidate.class

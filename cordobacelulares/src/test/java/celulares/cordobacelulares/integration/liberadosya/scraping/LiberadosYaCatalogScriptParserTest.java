@@ -28,7 +28,8 @@ class LiberadosYaCatalogScriptParserTest {
             const lyPayableAmounts = {
               "ARS": {
                 "17000000":[17000000,10000,10001,10205,10206],
-                "18000000":[18000000,10588,10589,10805,10806]
+                "18000000":[18000000,10588,10589,10805,10806],
+                "19000000":[19000000,11176,11177,11405,11406]
               },
               "USD": {"10000":[17000000,10000,10001,10205,10206]}
             };
@@ -101,7 +102,8 @@ class LiberadosYaCatalogScriptParserTest {
                 .isEqualByComparingTo("180000.00");
         assertThat(xiaomi.getPreciosPorVariante().get("Blue").getUsd().getEfectivo())
                 .isEqualByComparingTo("105.89");
-        assertThat(xiaomi.getPreciosPorVariante().get("Red").getArs().getEfectivo()).isNull();
+        assertThat(xiaomi.getPreciosPorVariante().get("Red").getArs().getEfectivo())
+                .isEqualByComparingTo("190000.00");
         assertThat(xiaomi.getEspecificaciones().get("Ficha tecnica"))
                 .containsEntry("Memoria RAM física", "8 GB");
 

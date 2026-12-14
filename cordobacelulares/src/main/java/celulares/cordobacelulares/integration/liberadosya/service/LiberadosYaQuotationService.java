@@ -3,10 +3,17 @@ package celulares.cordobacelulares.integration.liberadosya.service;
 import celulares.cordobacelulares.integration.liberadosya.config.LiberadosYaProperties;
 import celulares.cordobacelulares.integration.liberadosya.dto.LiberadosYaQuotationResponse;
 import celulares.cordobacelulares.integration.liberadosya.dto.LiberadosYaQuotationResponse.MarkupByTransferScheme;
+import celulares.cordobacelulares.integration.liberadosya.dto.LiberadosYaQuotationResponse.QuotationOrigin;
 import celulares.cordobacelulares.integration.liberadosya.dto.LiberadosYaQuotationResponse.UpdateStatus;
 import celulares.cordobacelulares.integration.liberadosya.exception.LiberadosYaIntegrationException;
 import celulares.cordobacelulares.integration.liberadosya.scraping.LiberadosYaPayableAmountsParser;
+import celulares.cordobacelulares.integration.liberadosya.scraping.LiberadosYaPayableAmountsParser.Amounts;
+import celulares.cordobacelulares.integration.liberadosya.scraping.LiberadosYaPayableAmountsParser.PayableAmounts;
+import celulares.cordobacelulares.integration.liberadosya.scraping.LiberadosYaPayableAmountsParser.Structure;
 import celulares.cordobacelulares.utils.TiendaPorteDiagnostics;
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import org.jsoup.Jsoup;
 import org.jsoup.nodes.Document;
 import org.jsoup.nodes.Element;
@@ -28,8 +35,12 @@ import java.text.Normalizer;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.LinkedHashMap;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -40,11 +51,21 @@ public class LiberadosYaQuotationService {
     private static final Duration CACHE_TTL = Duration.ofHours(6);
     private static final int MAX_HTML_LENGTH = 2_000_000;
     private static final int MAX_SCRIPT_LENGTH = 4_000_000;
+    private static final int MIN_REFERENCE_SAMPLES = 5;
     private static final String USER_AGENT = "CordobaCelulares-LiberadosYaQuotations/1.0";
     private static final String NUMBER = "(?:\\d+(?:\\.\\d*)?|\\.\\d+)";
     private static final MathContext CALCULATION_CONTEXT = MathContext.DECIMAL128;
     private static final BigDecimal ONE_HUNDRED = new BigDecimal("100");
-    private static final BigDecimal TRANSFER_DENOMINATOR = new BigDecimal("98");
+    private static final BigDecimal MIN_REFERENCE_CASH_CENTS = new BigDecimal("20000000");
+    private static final BigDecimal TEN_THOUSAND = new BigDecimal("10000");
+    private static final BigDecimal INSTALLMENT_STEP_CENTS = new BigDecimal("100000");
+    private static final Set<String> NEW_PHONE_CATEGORIES = Set.of(
+            "Samsung", "Xiaomi", "Motorola", "Infinix", "Google", "iPhone", "Realme", "Otros celulares"
+    );
+    private static final Pattern NON_NEW_PHONE_PATTERN = Pattern.compile(
+            "\\b(?:usad[oa]s?|seminuev[oa]s?|AS IS|tablet|pad|tab|ipad|buds|airpods|watch|cargador|adaptador|funda|cable)\\b",
+            Pattern.CASE_INSENSITIVE
+    );
     private static final Pattern OPTIONS_PATTERN = Pattern.compile(
             "const\\s+options\\s*=\\s*\\[(.*?)]\\s*;",
             Pattern.DOTALL
@@ -55,13 +76,9 @@ public class LiberadosYaQuotationService {
     private static final Pattern OPTION_COUNT_PATTERN = Pattern.compile("count\\s*:\\s*(\\d+)");
     private static final Pattern OPTION_NET_PATTERN = Pattern.compile("net\\s*:\\s*([^,}]+)");
     private static final Pattern OPTION_BASE_PATTERN = Pattern.compile("base\\s*:\\s*(['\"])(.*?)\\1");
-    private static final Pattern QUOTE_FUNCTION_PATTERN = Pattern.compile("function\\s+quote\\s*\\([^)]*\\)\\s*\\{");
-    private static final Pattern TRANSFER_PATTERN = Pattern.compile(
-            "transferArs=Math\\.ceil\\(cashArs\\*(" + NUMBER + ")/(" + NUMBER + ")\\);"
-    );
-
     private final LiberadosYaProperties properties;
     private final LiberadosYaPayableAmountsParser payableAmountsParser;
+    private final ObjectMapper objectMapper;
     private final HttpClient httpClient;
     private final Object refreshLock = new Object();
 
@@ -70,10 +87,12 @@ public class LiberadosYaQuotationService {
 
     public LiberadosYaQuotationService(
             LiberadosYaProperties properties,
-            LiberadosYaPayableAmountsParser payableAmountsParser
+            LiberadosYaPayableAmountsParser payableAmountsParser,
+            ObjectMapper objectMapper
     ) {
         this.properties = properties;
         this.payableAmountsParser = payableAmountsParser;
+        this.objectMapper = objectMapper;
         this.httpClient = HttpClient.newBuilder()
                 .connectTimeout(Duration.ofSeconds(Math.max(1, properties.getConnectTimeoutSeconds())))
                 .followRedirects(HttpClient.Redirect.NORMAL)
@@ -117,13 +136,21 @@ public class LiberadosYaQuotationService {
     private Snapshot fetchAndParse(Instant obtainedAt) {
         URI baseUri = URI.create(properties.normalizedBaseUrl() + "/");
         String html = fetch(baseUri, "text/html,*/*", MAX_HTML_LENGTH);
-        URI appJsUri = locateAppJs(baseUri, html);
-        String script = fetch(appJsUri, "application/javascript,text/javascript,*/*", MAX_SCRIPT_LENGTH);
-        ParsedQuotation parsed = parseScript(script);
-        return new Snapshot(obtainedAt, appJsUri.toString(), parsed);
+        URI appJsUri = locateAsset(baseUri, html, "app.js");
+        URI catalogUri = locateAsset(baseUri, html, "catalogo.js");
+        URI fichasUri = locateAsset(baseUri, html, "fichas.js");
+        String appScript = fetch(appJsUri, "application/javascript,text/javascript,*/*", MAX_SCRIPT_LENGTH);
+        String catalogScript = fetch(catalogUri, "application/javascript,text/javascript,*/*", MAX_SCRIPT_LENGTH);
+        String fichasScript = fetch(fichasUri, "application/javascript,text/javascript,*/*", MAX_SCRIPT_LENGTH);
+        PayableAmounts payableAmounts = payableAmountsParser.parse(appScript);
+        payableAmountsParser.validateQuoteFormula(appScript, payableAmounts.structure());
+        List<ProductSample> samples = productSamples(catalogScript, fichasScript, payableAmounts);
+        ParsedQuotation parsed = parseScript(appScript, payableAmounts, samples);
+        ReferenceRates referenceRates = referenceRates(samples);
+        return new Snapshot(obtainedAt, appJsUri.toString(), parsed, referenceRates);
     }
 
-    private URI locateAppJs(URI baseUri, String html) {
+    private URI locateAsset(URI baseUri, String html, String fileName) {
         Document document = Jsoup.parse(html, baseUri.toString());
         URI selected = null;
         for (Element script : document.select("script[src]")) {
@@ -134,19 +161,19 @@ public class LiberadosYaQuotationService {
                 continue;
             }
             String path = candidate.getPath() == null ? "" : candidate.getPath();
-            if (!(path.equals("/app.js") || path.endsWith("/app.js"))) {
+            if (!(path.equals("/" + fileName) || path.endsWith("/" + fileName))) {
                 continue;
             }
             if (!sameOrigin(baseUri, candidate)) {
-                throw new LiberadosYaIntegrationException("El app.js de LiberadosYa apunta a un origen no permitido");
+                throw new LiberadosYaIntegrationException("El " + fileName + " de LiberadosYa apunta a un origen no permitido");
             }
             if (selected != null && !selected.equals(candidate)) {
-                throw new LiberadosYaIntegrationException("Se encontraron multiples versiones de app.js en LiberadosYa");
+                throw new LiberadosYaIntegrationException("Se encontraron multiples versiones de " + fileName + " en LiberadosYa");
             }
             selected = candidate;
         }
         if (selected == null) {
-            throw new LiberadosYaIntegrationException("No se encontro la version vigente de app.js en LiberadosYa");
+            throw new LiberadosYaIntegrationException("No se encontro la version vigente de " + fileName + " en LiberadosYa");
         }
         return selected;
     }
@@ -164,15 +191,18 @@ public class LiberadosYaQuotationService {
         return "https".equalsIgnoreCase(uri.getScheme()) ? 443 : 80;
     }
 
-    private ParsedQuotation parseScript(String script) {
-        payableAmountsParser.parse(script);
+    private ParsedQuotation parseScript(
+            String script,
+            PayableAmounts payableAmounts,
+            List<ProductSample> samples
+    ) {
         BigDecimal settlement = settlement(script);
         validateNet("settlement", settlement);
 
         Map<String, PaymentOption> options = paymentOptions(script, settlement);
         requireKind(options, "efectivo en pesos", "cash", 1);
         requireKind(options, "dolar billete", "dollar", 1);
-        requireKind(options, "transferencia en pesos", "transfer", 1);
+        PaymentOption transferencia = requireKind(options, "transferencia en pesos", "transfer", 1);
         requireKind(options, "usdt criptomoneda", "usdt", 1);
         PaymentOption tarjeta1 = requireNet(options, "tarjeta 1 pago", 1, "transfer");
         PaymentOption qr1 = requireNet(options, "qr 1 pago", 1, "transfer");
@@ -180,14 +210,13 @@ public class LiberadosYaQuotationService {
         PaymentOption tarjeta3 = requireNet(options, "tarjeta 3 cuotas", 3, "transfer");
         PaymentOption tarjeta6 = requireNet(options, "tarjeta 6 cuotas", 6, "transfer");
 
-        BigDecimal transferMultiplier = validateQuoteFormula(script);
         return new ParsedQuotation(
-                markupByScheme(transferMultiplier, BigDecimal.ONE),
-                markupByScheme(baseMultiplier(tarjeta1, transferMultiplier), tarjeta1.net()),
-                markupByScheme(baseMultiplier(qr1, transferMultiplier), qr1.net()),
-                markupByScheme(baseMultiplier(planZ3, transferMultiplier), planZ3.net()),
-                markupByScheme(baseMultiplier(tarjeta3, transferMultiplier), tarjeta3.net()),
-                markupByScheme(baseMultiplier(tarjeta6, transferMultiplier), tarjeta6.net())
+                markupByScheme(samples, transferencia, payableAmounts.structure()),
+                markupByScheme(samples, tarjeta1, payableAmounts.structure()),
+                markupByScheme(samples, qr1, payableAmounts.structure()),
+                markupByScheme(samples, planZ3, payableAmounts.structure()),
+                markupByScheme(samples, tarjeta3, payableAmounts.structure()),
+                markupByScheme(samples, tarjeta6, payableAmounts.structure())
         );
     }
 
@@ -231,6 +260,9 @@ public class LiberadosYaQuotationService {
 
     private BigDecimal parseNet(String expression, BigDecimal settlement, String optionName) {
         String normalized = expression.replaceAll("\\s+", "");
+        while (normalized.startsWith("(") && normalized.endsWith(")")) {
+            normalized = normalized.substring(1, normalized.length() - 1);
+        }
         Pattern pattern = Pattern.compile("^(" + NUMBER + ")(\\*settlement)?$");
         Matcher matcher = pattern.matcher(normalized);
         if (!matcher.matches()) {
@@ -244,66 +276,13 @@ public class LiberadosYaQuotationService {
         return net;
     }
 
-    private BigDecimal validateQuoteFormula(String script) {
-        String quoteBody = quoteFunctionBody(script)
-                .replaceAll("\\s+", "")
-                .replace('"', '\'');
-        requireFormula(quoteBody, "constmode=options[index],active=Number(currentCash(p,color))||0;");
-        requireFormula(quoteBody, "constcents=lyPayableAmounts[p.currency]?.[active];");
-        requireFormula(quoteBody, "constcurrency=mode.kind==='dollar'?'USD':mode.kind==='usdt'?'USDT':'ARS';");
-        requireFormula(quoteBody, "if(!cents)return{mode,currency,total:NaN,installment:NaN};");
-        requireFormula(quoteBody, "constroundUp=p.net7Pricing||p.net10Pricing;");
-        requireFormula(quoteBody, "constrounding=roundUp?Math.ceil:Math.round;");
-        requireFormula(quoteBody, "constcashArs=cents[0],transferArs=Math.ceil(cashArs*100/98);");
-        Matcher transferMatcher = TRANSFER_PATTERN.matcher(quoteBody);
-        if (!transferMatcher.find()) {
-            throw unsupported("Cambio no soportado en la formula de transferencia");
-        }
-        requireFormula(
-                quoteBody,
-                "consttotal=mode.net?rounding((mode.base==='transfer'?transferArs:cashArs)/mode.net):mode.kind==='dollar'?cents[roundUp?2:1]:mode.kind==='usdt'?cents[roundUp?4:3]:mode.kind==='transfer'?transferArs:cashArs;"
-        );
-        BigDecimal numerator = new BigDecimal(transferMatcher.group(1));
-        BigDecimal denominator = new BigDecimal(transferMatcher.group(2));
-        if (numerator.compareTo(ONE_HUNDRED) != 0 || denominator.compareTo(TRANSFER_DENOMINATOR) != 0) {
-            throw unsupported("Factores no soportados en la formula de transferencia");
-        }
-        return numerator.divide(denominator, CALCULATION_CONTEXT);
-    }
-
-    private String quoteFunctionBody(String script) {
-        Matcher matcher = QUOTE_FUNCTION_PATTERN.matcher(script);
-        if (!matcher.find()) {
-            throw unsupported("No se encontro la funcion quote()");
-        }
-        int start = matcher.end() - 1;
-        int depth = 0;
-        for (int index = start; index < script.length(); index++) {
-            char current = script.charAt(index);
-            if (current == '{') {
-                depth++;
-            } else if (current == '}') {
-                depth--;
-                if (depth == 0) {
-                    return script.substring(start + 1, index);
-                }
-            }
-        }
-        throw unsupported("La funcion quote() esta incompleta");
-    }
-
-    private void requireFormula(String body, String expected) {
-        if (!body.contains(expected)) {
-            throw unsupported("Cambio no soportado en la funcion quote()");
-        }
-    }
-
-    private void requireKind(Map<String, PaymentOption> options, String name, String expectedKind, int expectedCount) {
+    private PaymentOption requireKind(Map<String, PaymentOption> options, String name, String expectedKind, int expectedCount) {
         PaymentOption option = requireOption(options, name);
         if (!expectedKind.equals(option.kind()) || option.count() != expectedCount
                 || option.net() != null || option.base() != null) {
             throw unsupported("Definicion no soportada para " + name);
         }
+        return option;
     }
 
     private PaymentOption requireNet(
@@ -329,38 +308,223 @@ public class LiberadosYaQuotationService {
     }
 
     private MarkupByTransferScheme markupByScheme(
-            BigDecimal baseMultiplier,
-            BigDecimal net
+            List<ProductSample> samples,
+            PaymentOption option,
+            Structure structure
     ) {
-        BigDecimal markup = markup(baseMultiplier, net);
+        if (samples.size() < MIN_REFERENCE_SAMPLES) {
+            return null;
+        }
         return new MarkupByTransferScheme(
-                markup,
-                markup
+                medianMarkup(samples, option, structure, false),
+                medianMarkup(samples, option, structure, true)
         );
     }
 
-    private BigDecimal baseMultiplier(PaymentOption option, BigDecimal transferMultiplier) {
-        return "transfer".equals(option.base()) ? transferMultiplier : BigDecimal.ONE;
+    private BigDecimal medianMarkup(
+            List<ProductSample> samples,
+            PaymentOption option,
+            Structure structure,
+            boolean roundUp
+    ) {
+        List<BigDecimal> markups = new ArrayList<>();
+        for (ProductSample sample : samples) {
+            BigDecimal total = quotedArsTotal(sample.amounts(), option, structure, roundUp);
+            if (total != null && total.signum() > 0 && sample.amounts().cashArs().signum() > 0) {
+                markups.add(total.divide(sample.amounts().cashArs(), CALCULATION_CONTEXT)
+                        .subtract(BigDecimal.ONE)
+                        .multiply(ONE_HUNDRED));
+            }
+        }
+        return median(markups, 4);
     }
 
-    private BigDecimal markup(BigDecimal transferMultiplier, BigDecimal net) {
-        return transferMultiplier
-                .divide(net, CALCULATION_CONTEXT)
-                .subtract(BigDecimal.ONE)
-                .multiply(ONE_HUNDRED)
-                .setScale(4, RoundingMode.HALF_UP);
+    private BigDecimal quotedArsTotal(
+            Amounts amounts,
+            PaymentOption option,
+            Structure structure,
+            boolean roundUp
+    ) {
+        BigDecimal basis = "transfer".equals(option.base()) || "transfer".equals(option.kind())
+                ? amounts.transferArs()
+                : amounts.cashArs();
+        if (structure == Structure.LEGACY_FIVE_VALUES) {
+            if (option.net() == null) {
+                return basis;
+            }
+            return basis.divide(option.net(), CALCULATION_CONTEXT)
+                    .setScale(0, roundUp ? RoundingMode.CEILING : RoundingMode.HALF_UP);
+        }
+        BigDecimal divisor = option.net() == null
+                ? TEN_THOUSAND
+                : option.net().multiply(TEN_THOUSAND).setScale(0, RoundingMode.HALF_UP);
+        BigDecimal installment = basis.multiply(TEN_THOUSAND)
+                .divide(
+                        divisor.multiply(BigDecimal.valueOf(option.count())).multiply(INSTALLMENT_STEP_CENTS),
+                        0,
+                        RoundingMode.CEILING
+                )
+                .multiply(INSTALLMENT_STEP_CENTS);
+        return installment.multiply(BigDecimal.valueOf(option.count()));
+    }
+
+    private List<ProductSample> productSamples(
+            String catalogScript,
+            String fichasScript,
+            PayableAmounts payableAmounts
+    ) {
+        JsonNode catalog = assignedArray(catalogScript, "catalogo");
+        JsonNode fichas = assignedArray(fichasScript, "fichas");
+        if (catalog.size() != fichas.size()) {
+            throw unsupported("catalogo.js y fichas.js no tienen la misma cantidad de elementos");
+        }
+        List<ProductSample> samples = new ArrayList<>();
+        for (int index = 0; index < catalog.size(); index++) {
+            JsonNode product = catalog.get(index);
+            JsonNode ficha = fichas.get(index);
+            if (product == null || !product.isArray() || product.size() != 4
+                    || !product.get(0).isTextual() || !product.get(1).isTextual()
+                    || !(product.get(2).isNumber() || product.get(2).isNull())
+                    || !product.get(3).isTextual()) {
+                throw unsupported("Entrada invalida en catalogo.js, indice " + index);
+            }
+            if (ficha != null && !ficha.isNull() && !ficha.isObject()) {
+                throw unsupported("Ficha invalida en el indice " + index);
+            }
+            String category = product.get(0).textValue().trim();
+            String name = product.get(1).textValue().trim().replaceAll("(?i)con cargador", "");
+            JsonNode activePrice = product.get(2);
+            String currency = product.get(3).textValue().trim().toUpperCase(Locale.ROOT);
+            if (!NEW_PHONE_CATEGORIES.contains(category)
+                    || NON_NEW_PHONE_PATTERN.matcher(name).find()
+                    || activePrice == null || !activePrice.isNumber()
+                    || activePrice.decimalValue().compareTo(MIN_REFERENCE_CASH_CENTS) < 0
+                    || !"ARS".equals(currency)
+                    || (ficha != null && ficha.path("retiredFromStorefront").asBoolean(false))) {
+                continue;
+            }
+            Amounts amounts = payableAmounts.find(currency, activePrice.decimalValue());
+            if (amounts == null || amounts.cashArs().signum() <= 0
+                    || amounts.transferArs().signum() <= 0
+                    || amounts.dollarCents(isRoundUp(ficha)).signum() <= 0
+                    || amounts.usdtCents(isRoundUp(ficha)).signum() <= 0) {
+                throw unsupported("Importes incompletos para el celular " + name + " en el indice " + index);
+            }
+            samples.add(new ProductSample(amounts, isRoundUp(ficha)));
+        }
+        return List.copyOf(samples);
+    }
+
+    private boolean isRoundUp(JsonNode ficha) {
+        return ficha != null && (ficha.path("net7Pricing").asBoolean(false)
+                || ficha.path("net10Pricing").asBoolean(false));
+    }
+
+    private JsonNode assignedArray(String script, String variable) {
+        String source = script == null ? "" : script;
+        Matcher assignment = Pattern.compile("\\bwindow\\." + Pattern.quote(variable) + "\\s*=").matcher(source);
+        if (!assignment.find()) {
+            throw unsupported("No se pudo interpretar window." + variable);
+        }
+        int start = assignment.end();
+        while (start < source.length() && Character.isWhitespace(source.charAt(start))) {
+            start++;
+        }
+        if (start >= source.length() || source.charAt(start) != '[') {
+            throw unsupported("No se pudo interpretar window." + variable);
+        }
+        try {
+            JsonNode value = objectMapper.readTree(balancedArray(source, start, variable));
+            if (value == null || !value.isArray()) {
+                throw unsupported("window." + variable + " no es un arreglo");
+            }
+            return value;
+        } catch (JsonProcessingException ex) {
+            throw new LiberadosYaIntegrationException("window." + variable + " no contiene JSON valido", ex);
+        }
+    }
+
+    private String balancedArray(String source, int start, String variable) {
+        int depth = 0;
+        boolean inString = false;
+        boolean escaped = false;
+        char quote = 0;
+        for (int index = start; index < source.length(); index++) {
+            char current = source.charAt(index);
+            if (inString) {
+                if (escaped) {
+                    escaped = false;
+                } else if (current == '\\') {
+                    escaped = true;
+                } else if (current == quote) {
+                    inString = false;
+                }
+                continue;
+            }
+            if (current == '\'' || current == '"') {
+                inString = true;
+                quote = current;
+            } else if (current == '[') {
+                depth++;
+            } else if (current == ']') {
+                depth--;
+                if (depth == 0) {
+                    return source.substring(start, index + 1);
+                }
+            }
+        }
+        throw unsupported("window." + variable + " esta incompleto");
+    }
+
+    private ReferenceRates referenceRates(List<ProductSample> samples) {
+        List<BigDecimal> dollarRates = new ArrayList<>();
+        List<BigDecimal> usdtRates = new ArrayList<>();
+        for (ProductSample sample : samples) {
+            Amounts amounts = sample.amounts();
+            BigDecimal dollar = amounts.dollarCents(sample.roundUp());
+            BigDecimal usdt = amounts.usdtCents(sample.roundUp());
+            if (dollar.signum() > 0) {
+                dollarRates.add(amounts.cashArs().divide(dollar, CALCULATION_CONTEXT));
+            }
+            if (usdt.signum() > 0) {
+                usdtRates.add(amounts.transferArs().divide(usdt, CALCULATION_CONTEXT));
+            }
+        }
+        BigDecimal dollar = median(dollarRates, 2);
+        BigDecimal usdt = median(usdtRates, 2);
+        return new ReferenceRates(
+                dollar,
+                usdt,
+                dollar == null ? QuotationOrigin.NO_DISPONIBLE : QuotationOrigin.ESTIMADA,
+                usdt == null ? QuotationOrigin.NO_DISPONIBLE : QuotationOrigin.ESTIMADA
+        );
+    }
+
+    private BigDecimal median(List<BigDecimal> values, int scale) {
+        if (values.size() < MIN_REFERENCE_SAMPLES) {
+            return null;
+        }
+        List<BigDecimal> sorted = values.stream().sorted(Comparator.naturalOrder()).toList();
+        int middle = sorted.size() / 2;
+        BigDecimal result = sorted.size() % 2 == 1
+                ? sorted.get(middle)
+                : sorted.get(middle - 1).add(sorted.get(middle)).divide(BigDecimal.valueOf(2), CALCULATION_CONTEXT);
+        return result.setScale(scale, RoundingMode.HALF_UP);
     }
 
     private LiberadosYaQuotationResponse response(Snapshot snapshot, UpdateStatus status, String errorMessage) {
         ParsedQuotation quotation = snapshot == null ? null : snapshot.quotation();
+        ReferenceRates rates = snapshot == null ? null : snapshot.referenceRates();
         return new LiberadosYaQuotationResponse(
                 snapshot == null ? null : snapshot.obtainedAt(),
                 lastAttemptAt,
                 status,
                 status != UpdateStatus.CURRENT,
                 snapshot == null ? null : snapshot.sourceAppJsUrl(),
-                null,
-                null,
+                rates == null ? null : rates.dolarBillete(),
+                rates == null ? null : rates.usdt(),
+                rates == null ? QuotationOrigin.NO_DISPONIBLE : rates.dolarBilleteOrigen(),
+                rates == null ? QuotationOrigin.NO_DISPONIBLE : rates.usdtOrigen(),
                 quotation == null ? null : quotation.transferencia(),
                 quotation == null ? null : quotation.tarjeta1Pago(),
                 quotation == null ? null : quotation.qr1Pago(),
@@ -455,6 +619,17 @@ public class LiberadosYaQuotationService {
     private record PaymentOption(String kind, int count, BigDecimal net, String base) {
     }
 
+    private record ProductSample(Amounts amounts, boolean roundUp) {
+    }
+
+    private record ReferenceRates(
+            BigDecimal dolarBillete,
+            BigDecimal usdt,
+            QuotationOrigin dolarBilleteOrigen,
+            QuotationOrigin usdtOrigen
+    ) {
+    }
+
     private record ParsedQuotation(
             MarkupByTransferScheme transferencia,
             MarkupByTransferScheme tarjeta1Pago,
@@ -468,7 +643,8 @@ public class LiberadosYaQuotationService {
     private record Snapshot(
             Instant obtainedAt,
             String sourceAppJsUrl,
-            ParsedQuotation quotation
+            ParsedQuotation quotation,
+            ReferenceRates referenceRates
     ) {
     }
 }

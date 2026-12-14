@@ -11,6 +11,8 @@ public record LiberadosYaQuotationResponse(
         String sourceAppJsUrl,
         BigDecimal dolarBillete,
         BigDecimal usdt,
+        QuotationOrigin dolarBilleteOrigen,
+        QuotationOrigin usdtOrigen,
         MarkupByTransferScheme transferencia,
         MarkupByTransferScheme tarjeta1Pago,
         MarkupByTransferScheme qr1Pago,
@@ -24,6 +26,12 @@ public record LiberadosYaQuotationResponse(
         CURRENT,
         STALE,
         UNAVAILABLE
+    }
+
+    public enum QuotationOrigin {
+        PUBLICADA,
+        ESTIMADA,
+        NO_DISPONIBLE
     }
 
     public record MarkupByTransferScheme(
