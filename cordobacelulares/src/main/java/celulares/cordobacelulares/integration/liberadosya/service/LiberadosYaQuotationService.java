@@ -10,6 +10,9 @@ import celulares.cordobacelulares.integration.liberadosya.scraping.LiberadosYaPa
 import celulares.cordobacelulares.integration.liberadosya.scraping.LiberadosYaPayableAmountsParser.Amounts;
 import celulares.cordobacelulares.integration.liberadosya.scraping.LiberadosYaPayableAmountsParser.PayableAmounts;
 import celulares.cordobacelulares.integration.liberadosya.scraping.LiberadosYaPayableAmountsParser.Structure;
+import celulares.cordobacelulares.integration.liberadosya.persistence.LiberadosYaQuotationDiagnostic.FailureStage;
+import celulares.cordobacelulares.integration.liberadosya.persistence.LiberadosYaQuotationObservation;
+import celulares.cordobacelulares.integration.liberadosya.service.LiberadosYaQuotationHistoryService.ValidObservation;
 import celulares.cordobacelulares.utils.TiendaPorteDiagnostics;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -19,7 +22,10 @@ import org.jsoup.nodes.Document;
 import org.jsoup.nodes.Element;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
+import jakarta.annotation.PostConstruct;
 
 import java.io.IOException;
 import java.math.BigDecimal;
@@ -31,6 +37,8 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.net.http.HttpTimeoutException;
 import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.text.Normalizer;
 import java.time.Duration;
 import java.time.Instant;
@@ -41,6 +49,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.HexFormat;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -48,7 +57,7 @@ import java.util.regex.Pattern;
 public class LiberadosYaQuotationService {
 
     private static final Logger LOGGER = LoggerFactory.getLogger(LiberadosYaQuotationService.class);
-    private static final Duration CACHE_TTL = Duration.ofHours(6);
+    private static final Duration CACHE_TTL = Duration.ofHours(2);
     private static final int MAX_HTML_LENGTH = 2_000_000;
     private static final int MAX_SCRIPT_LENGTH = 4_000_000;
     private static final int MIN_REFERENCE_SAMPLES = 5;
@@ -67,7 +76,7 @@ public class LiberadosYaQuotationService {
             Pattern.CASE_INSENSITIVE
     );
     private static final Pattern OPTIONS_PATTERN = Pattern.compile(
-            "const\\s+options\\s*=\\s*\\[(.*?)]\\s*;",
+            "(?:const|let|var)\\s+options\\s*=\\s*\\[(.*?)]\\s*;?",
             Pattern.DOTALL
     );
     private static final Pattern OPTION_PATTERN = Pattern.compile("\\{([^{}]+)}");
@@ -79,6 +88,7 @@ public class LiberadosYaQuotationService {
     private final LiberadosYaProperties properties;
     private final LiberadosYaPayableAmountsParser payableAmountsParser;
     private final ObjectMapper objectMapper;
+    private final LiberadosYaQuotationHistoryService historyService;
     private final HttpClient httpClient;
     private final Object refreshLock = new Object();
 
@@ -90,32 +100,66 @@ public class LiberadosYaQuotationService {
             LiberadosYaPayableAmountsParser payableAmountsParser,
             ObjectMapper objectMapper
     ) {
+        this(properties, payableAmountsParser, objectMapper, null);
+    }
+
+    @Autowired
+    public LiberadosYaQuotationService(
+            LiberadosYaProperties properties,
+            LiberadosYaPayableAmountsParser payableAmountsParser,
+            ObjectMapper objectMapper,
+            LiberadosYaQuotationHistoryService historyService
+    ) {
         this.properties = properties;
         this.payableAmountsParser = payableAmountsParser;
         this.objectMapper = objectMapper;
+        this.historyService = historyService;
         this.httpClient = HttpClient.newBuilder()
                 .connectTimeout(Duration.ofSeconds(Math.max(1, properties.getConnectTimeoutSeconds())))
                 .followRedirects(HttpClient.Redirect.NORMAL)
                 .build();
     }
 
+    @PostConstruct
+    void restoreLastValidObservation() {
+        if (historyService == null) {
+            return;
+        }
+        historyService.latestObservation().ifPresent(observation -> {
+            lastValid = snapshot(observation);
+            lastAttemptAt = observation.getObservedAt();
+        });
+    }
+
     public LiberadosYaQuotationResponse getQuotations() {
+        return refresh(false);
+    }
+
+    @Scheduled(cron = "${liberadosya.quotation-refresh-cron:0 15 */2 * * *}")
+    public void scheduledRefresh() {
+        if (properties.isEnabled()) {
+            refresh(true);
+        }
+    }
+
+    private LiberadosYaQuotationResponse refresh(boolean force) {
         Instant now = Instant.now();
         Snapshot current = lastValid;
-        if (isFresh(current, now)) {
+        if (!force && isFresh(current, now)) {
             return response(current, UpdateStatus.CURRENT, null);
         }
 
         synchronized (refreshLock) {
             now = Instant.now();
             current = lastValid;
-            if (isFresh(current, now)) {
+            if (!force && isFresh(current, now)) {
                 return response(current, UpdateStatus.CURRENT, null);
             }
 
             lastAttemptAt = now;
             try {
                 Snapshot refreshed = fetchAndParse(now);
+                persist(refreshed);
                 lastValid = refreshed;
                 return response(refreshed, UpdateStatus.CURRENT, null);
             } catch (RuntimeException ex) {
@@ -126,6 +170,7 @@ public class LiberadosYaQuotationService {
                         current == null ? null : current.obtainedAt(),
                         error
                 );
+                recordDiagnostic(now, ex, current);
                 return current == null
                         ? response(null, UpdateStatus.UNAVAILABLE, error)
                         : response(current, UpdateStatus.STALE, error);
@@ -135,19 +180,59 @@ public class LiberadosYaQuotationService {
 
     private Snapshot fetchAndParse(Instant obtainedAt) {
         URI baseUri = URI.create(properties.normalizedBaseUrl() + "/");
-        String html = fetch(baseUri, "text/html,*/*", MAX_HTML_LENGTH);
-        URI appJsUri = locateAsset(baseUri, html, "app.js");
-        URI catalogUri = locateAsset(baseUri, html, "catalogo.js");
-        URI fichasUri = locateAsset(baseUri, html, "fichas.js");
-        String appScript = fetch(appJsUri, "application/javascript,text/javascript,*/*", MAX_SCRIPT_LENGTH);
-        String catalogScript = fetch(catalogUri, "application/javascript,text/javascript,*/*", MAX_SCRIPT_LENGTH);
-        String fichasScript = fetch(fichasUri, "application/javascript,text/javascript,*/*", MAX_SCRIPT_LENGTH);
-        PayableAmounts payableAmounts = payableAmountsParser.parse(appScript);
-        payableAmountsParser.validateQuoteFormula(appScript, payableAmounts.structure());
-        List<ProductSample> samples = productSamples(catalogScript, fichasScript, payableAmounts);
-        ParsedQuotation parsed = parseScript(appScript, payableAmounts, samples);
-        ReferenceRates referenceRates = referenceRates(samples);
-        return new Snapshot(obtainedAt, appJsUri.toString(), parsed, referenceRates);
+        String html;
+        try {
+            html = fetch(baseUri, "text/html,*/*", MAX_HTML_LENGTH);
+        } catch (RuntimeException ex) {
+            throw failure(FailureStage.NETWORK, null, "No se pudo consultar la pagina principal", ex);
+        }
+        URI appJsUri;
+        URI catalogUri;
+        URI fichasUri;
+        try {
+            appJsUri = locateAsset(baseUri, html, "app.js");
+            catalogUri = locateAsset(baseUri, html, "catalogo.js");
+            fichasUri = locateAsset(baseUri, html, "fichas.js");
+        } catch (RuntimeException ex) {
+            throw failure(FailureStage.CATALOG_EXTRACTION, null, "No se pudieron identificar los assets vigentes", ex);
+        }
+        String appScript;
+        String catalogScript;
+        String fichasScript;
+        try {
+            appScript = fetch(appJsUri, "application/javascript,text/javascript,*/*", MAX_SCRIPT_LENGTH);
+            catalogScript = fetch(catalogUri, "application/javascript,text/javascript,*/*", MAX_SCRIPT_LENGTH);
+            fichasScript = fetch(fichasUri, "application/javascript,text/javascript,*/*", MAX_SCRIPT_LENGTH);
+        } catch (RuntimeException ex) {
+            throw failure(FailureStage.NETWORK, null, "No se pudieron descargar los assets vigentes", ex);
+        }
+        String sourceIdentifier = sourceIdentifier(appScript, catalogScript, fichasScript);
+        PayableAmounts payableAmounts;
+        try {
+            payableAmounts = payableAmountsParser.parse(appScript);
+            payableAmountsParser.validateQuoteSemantics(appScript, payableAmounts.structure());
+        } catch (RuntimeException ex) {
+            throw failure(FailureStage.QUOTATION_EXTRACTION, sourceIdentifier,
+                    "Cambio incompatible en la estructura de importes", ex);
+        }
+        List<ProductSample> samples;
+        try {
+            samples = productSamples(catalogScript, fichasScript, payableAmounts);
+        } catch (RuntimeException ex) {
+            throw failure(FailureStage.CATALOG_EXTRACTION, sourceIdentifier,
+                    "No se pudieron relacionar catalogo, fichas e importes", ex);
+        }
+        try {
+            ParsedQuotation parsed = parseScript(appScript, payableAmounts, samples);
+            ReferenceRates referenceRates = referenceRates(samples);
+            if (referenceRates.dolarBillete() == null || referenceRates.usdt() == null) {
+                throw unsupported("No hay suficientes productos compatibles para verificar ambas cotizaciones");
+            }
+            return new Snapshot(obtainedAt, appJsUri.toString(), sourceIdentifier, parsed, referenceRates);
+        } catch (RuntimeException ex) {
+            throw failure(FailureStage.QUOTATION_EXTRACTION, sourceIdentifier,
+                    "No se pudo verificar la interpretacion monetaria", ex);
+        }
     }
 
     private URI locateAsset(URI baseUri, String html, String fileName) {
@@ -222,13 +307,21 @@ public class LiberadosYaQuotationService {
 
     private BigDecimal settlement(String script) {
         Pattern pattern = Pattern.compile(
-                "const\\s+settlement\\s*=\\s*1\\s*-\\s*(" + NUMBER + ")\\s*;"
+                "(?:const|let|var)\\s+settlement\\s*=\\s*([^;]+)\\s*;"
         );
         Matcher matcher = pattern.matcher(script);
         if (!matcher.find()) {
             throw unsupported("No se pudo interpretar la formula settlement");
         }
-        return BigDecimal.ONE.subtract(new BigDecimal(matcher.group(1)));
+        String expression = matcher.group(1).replaceAll("\\s+", "");
+        if (expression.matches("^" + NUMBER + "$")) {
+            return new BigDecimal(expression);
+        }
+        Matcher subtraction = Pattern.compile("^1-(" + NUMBER + ")$").matcher(expression);
+        if (!subtraction.matches()) {
+            throw unsupported("La formula settlement cambio de forma no verificable: " + expression);
+        }
+        return BigDecimal.ONE.subtract(new BigDecimal(subtraction.group(1)));
     }
 
     private Map<String, PaymentOption> paymentOptions(String script, BigDecimal settlement) {
@@ -263,13 +356,14 @@ public class LiberadosYaQuotationService {
         while (normalized.startsWith("(") && normalized.endsWith(")")) {
             normalized = normalized.substring(1, normalized.length() - 1);
         }
-        Pattern pattern = Pattern.compile("^(" + NUMBER + ")(\\*settlement)?$");
+        Pattern pattern = Pattern.compile("^(?:(" + NUMBER + ")(\\*settlement)?|settlement\\*(" + NUMBER + "))$");
         Matcher matcher = pattern.matcher(normalized);
         if (!matcher.matches()) {
             throw unsupported("Formula net no soportada para " + optionName);
         }
-        BigDecimal net = new BigDecimal(matcher.group(1));
-        if (matcher.group(2) != null) {
+        String numericValue = matcher.group(1) == null ? matcher.group(3) : matcher.group(1);
+        BigDecimal net = new BigDecimal(numericValue);
+        if (matcher.group(2) != null || matcher.group(3) != null) {
             net = net.multiply(settlement, CALCULATION_CONTEXT);
         }
         validateNet("net de " + optionName, net);
@@ -496,7 +590,9 @@ public class LiberadosYaQuotationService {
                 dollar,
                 usdt,
                 dollar == null ? QuotationOrigin.NO_DISPONIBLE : QuotationOrigin.ESTIMADA,
-                usdt == null ? QuotationOrigin.NO_DISPONIBLE : QuotationOrigin.ESTIMADA
+                usdt == null ? QuotationOrigin.NO_DISPONIBLE : QuotationOrigin.ESTIMADA,
+                dollarRates.size(),
+                usdtRates.size()
         );
     }
 
@@ -572,6 +668,106 @@ public class LiberadosYaQuotationService {
         return snapshot != null && now.isBefore(snapshot.obtainedAt().plus(CACHE_TTL));
     }
 
+    private void persist(Snapshot snapshot) {
+        if (historyService == null) {
+            return;
+        }
+        ReferenceRates rates = snapshot.referenceRates();
+        historyService.recordValidObservation(new ValidObservation(
+                snapshot.obtainedAt(),
+                rates.dolarBillete(),
+                rates.usdt(),
+                rates.dolarBilleteOrigen(),
+                rates.usdtOrigen(),
+                rates.dolarBilleteSampleCount(),
+                rates.usdtSampleCount(),
+                snapshot.sourceIdentifier(),
+                snapshot.sourceAppJsUrl(),
+                hash(snapshot.sourceIdentifier() + "|" + snapshot.obtainedAt().toEpochMilli())
+        ));
+    }
+
+    private void recordDiagnostic(Instant attemptedAt, RuntimeException error, Snapshot current) {
+        if (historyService == null) {
+            return;
+        }
+        FailureStage stage = error instanceof RefreshFailure failure
+                ? failure.stage()
+                : FailureStage.PERSISTENCE;
+        String sourceIdentifier = error instanceof RefreshFailure failure
+                ? failure.sourceIdentifier()
+                : null;
+        try {
+            historyService.recordDiagnostic(
+                    attemptedAt,
+                    stage,
+                    safeError(error),
+                    error,
+                    sourceIdentifier,
+                    current == null ? null : current.obtainedAt()
+            );
+        } catch (RuntimeException diagnosticError) {
+            LOGGER.error("No se pudo persistir el diagnostico de LiberadosYa. cid={} cause={}",
+                    TiendaPorteDiagnostics.currentCorrelationId(), safeError(diagnosticError));
+        }
+    }
+
+    private Snapshot snapshot(LiberadosYaQuotationObservation observation) {
+        ReferenceRates rates = new ReferenceRates(
+                observation.getDolarBillete(),
+                observation.getUsdt(),
+                observation.getDolarBilleteOrigin(),
+                observation.getUsdtOrigin(),
+                observation.getDolarBilleteSampleCount(),
+                observation.getUsdtSampleCount()
+        );
+        return new Snapshot(
+                observation.getObservedAt(),
+                observation.getSourceUrl(),
+                observation.getSourceIdentifier(),
+                null,
+                rates
+        );
+    }
+
+    private RefreshFailure failure(
+            FailureStage stage,
+            String sourceIdentifier,
+            String context,
+            RuntimeException cause
+    ) {
+        String detail = cause.getMessage() == null ? cause.getClass().getSimpleName() : cause.getMessage();
+        return new RefreshFailure(stage, sourceIdentifier, context + ": " + detail, cause);
+    }
+
+    private String sourceIdentifier(String appScript, String catalogScript, String fichasScript) {
+        try {
+            MessageDigest digest = MessageDigest.getInstance("SHA-256");
+            updateDigest(digest, "app.js", appScript);
+            updateDigest(digest, "catalogo.js", catalogScript);
+            updateDigest(digest, "fichas.js", fichasScript);
+            return HexFormat.of().formatHex(digest.digest());
+        } catch (NoSuchAlgorithmException ex) {
+            throw new IllegalStateException("SHA-256 no esta disponible", ex);
+        }
+    }
+
+    private void updateDigest(MessageDigest digest, String name, String content) {
+        digest.update(name.getBytes(StandardCharsets.UTF_8));
+        digest.update((byte) 0);
+        digest.update(content.getBytes(StandardCharsets.UTF_8));
+        digest.update((byte) 0);
+    }
+
+    private String hash(String value) {
+        try {
+            MessageDigest digest = MessageDigest.getInstance("SHA-256");
+            return HexFormat.of().formatHex(digest.digest(value.getBytes(StandardCharsets.UTF_8)));
+        } catch (NoSuchAlgorithmException ex) {
+            throw new IllegalStateException("SHA-256 no esta disponible", ex);
+        }
+    }
+
     private String normalizeName(String value) {
         return Normalizer.normalize(value == null ? "" : value, Normalizer.Form.NFD)
                 .replaceAll("\\p{M}+", "")
@@ -626,7 +822,9 @@ public class LiberadosYaQuotationService {
             BigDecimal dolarBillete,
             BigDecimal usdt,
             QuotationOrigin dolarBilleteOrigen,
-            QuotationOrigin usdtOrigen
+            QuotationOrigin usdtOrigen,
+            int dolarBilleteSampleCount,
+            int usdtSampleCount
     ) {
     }
 
@@ -643,8 +841,34 @@ public class LiberadosYaQuotationService {
     private record Snapshot(
             Instant obtainedAt,
             String sourceAppJsUrl,
+            String sourceIdentifier,
             ParsedQuotation quotation,
             ReferenceRates referenceRates
     ) {
+    }
+
+    private static final class RefreshFailure extends LiberadosYaIntegrationException {
+
+        private final FailureStage stage;
+        private final String sourceIdentifier;
+
+        private RefreshFailure(
+                FailureStage stage,
+                String sourceIdentifier,
+                String message,
+                Throwable cause
+        ) {
+            super(message, cause);
+            this.stage = stage;
+            this.sourceIdentifier = sourceIdentifier;
+        }
+
+        private FailureStage stage() {
+            return stage;
+        }
+
+        private String sourceIdentifier() {
+            return sourceIdentifier;
+        }
     }
 }

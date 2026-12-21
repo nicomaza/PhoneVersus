@@ -184,7 +184,97 @@
       </button>
     </div>
   </form>
+
+  <section class="history-panel" aria-labelledby="quotation-history-title">
+    <div class="history-header">
+      <div>
+        <h3 id="quotation-history-title">Historial de cotizaciones</h3>
+        <p>Observaciones válidas registradas para dólar billete y USDT.</p>
+      </div>
+      <button type="button" class="secondary-button" (click)="downloadHistory()"
+        [disabled]="historyLoading || !history?.observations?.length">
+        <i class="bi bi-download" aria-hidden="true"></i>
+        <span>Descargar CSV</span>
+      </button>
+    </div>
+
+    <div class="history-filters">
+      <label>
+        <span>Desde</span>
+        <input type="date" class="form-control" [(ngModel)]="historyFrom" [ngModelOptions]="{standalone: true}">
+      </label>
+      <label>
+        <span>Hasta</span>
+        <input type="date" class="form-control" [(ngModel)]="historyTo" [ngModelOptions]="{standalone: true}">
+      </label>
+      <button type="button" class="secondary-button" (click)="loadHistory()" [disabled]="historyLoading">
+        {{ historyLoading ? 'Consultando…' : 'Aplicar filtros' }}
+      </button>
+    </div>
+
+    <div *ngIf="historyError" class="competition-notice competition-notice--error">{{ historyError }}</div>
+    <p class="history-last-valid">
+      Última observación correcta: {{ formatDate(history?.lastSuccessfulObservationAt) }}
+    </p>
+
+    <div *ngIf="history?.observations?.length; else emptyHistory" class="history-chart-wrap">
+      <div class="chart-legend">
+        <span><i class="legend-line legend-line--dollar"></i>Dólar billete</span>
+        <span><i class="legend-line legend-line--usdt"></i>USDT</span>
+      </div>
+      <svg class="history-chart" viewBox="0 0 800 240" role="img"
+        aria-label="Evolución histórica de dólar billete y USDT">
+        <line x1="30" y1="210" x2="770" y2="210" class="chart-axis"></line>
+        <line x1="30" y1="30" x2="30" y2="210" class="chart-axis"></line>
+        <path [attr.d]="chartPath('dolarBillete')" class="chart-line chart-line--dollar"></path>
+        <path [attr.d]="chartPath('usdt')" class="chart-line chart-line--usdt"></path>
+      </svg>
+    </div>
+
+    <h4 class="history-subtitle">Cambios detectados</h4>
+    <div class="history-table-wrap">
+      <table class="history-table" *ngIf="history?.changes?.length; else emptyChanges">
+        <thead>
+          <tr>
+            <th>Primera detección</th>
+            <th>Cotización</th>
+            <th>Origen</th>
+            <th>Nuevo valor</th>
+            <th>Diferencia</th>
+            <th>Variación</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr *ngFor="let change of history?.changes">
+            <td>{{ formatDate(change.firstDetectedAt) }}</td>
+            <td>{{ quotationLabel(change.quotationType) }}</td>
+            <td>{{ formatMoney(change.previousValue) }}</td>
+            <td>{{ formatMoney(change.newValue) }}</td>
+            <td [class.positive-change]="change.differenceArs > 0" [class.negative-change]="change.differenceArs < 0">
+              {{ formatSignedMoney(change.differenceArs) }}
+            </td>
+            <td>{{ formatPercent(change.variationPercent) }}</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+
+    <div *ngIf="history?.observations?.length" class="observation-summary">
+      <span *ngFor="let observation of history?.observations | slice:-1">
+        Dólar {{ originLabel(observation.dolarBilleteOrigen) }} ({{ observation.dolarBilleteProductCount }} productos)
+        · USDT {{ originLabel(observation.usdtOrigen) }} ({{ observation.usdtProductCount }} productos)
+      </span>
+    </div>
+  </section>
 </section>
+
+<ng-template #emptyHistory>
+  <p class="history-empty">No hay observaciones válidas en el período seleccionado.</p>
+</ng-template>
+
+<ng-template #emptyChanges>
+  <p class="history-empty">No se detectaron cambios en el período seleccionado.</p>
+</ng-template>
 
 <ng-template #competitionMarkup let-markup>
   <span *ngIf="competitionLoading" class="cell-status">Cargando…</span>

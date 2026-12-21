@@ -324,6 +324,155 @@ button:disabled {
   box-shadow: 0 22px 70px rgba(15, 23, 42, .28);
 }
 
+.history-panel {
+  margin-top: 28px;
+  padding-top: 24px;
+  border-top: 1px solid #dbe3ec;
+}
+
+.history-header,
+.history-filters,
+.chart-legend,
+.observation-summary {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+
+.history-header {
+  justify-content: space-between;
+}
+
+.history-header h3,
+.history-subtitle {
+  margin: 0;
+  color: #172033;
+}
+
+.history-header p,
+.history-last-valid,
+.history-empty {
+  margin: 5px 0 0;
+  color: #64748b;
+}
+
+.history-filters {
+  flex-wrap: wrap;
+  margin: 18px 0;
+  padding: 14px;
+  border-radius: 8px;
+  background: #f8fafc;
+}
+
+.history-filters label {
+  display: grid;
+  gap: 5px;
+  color: #475569;
+  font-size: .78rem;
+  font-weight: 700;
+}
+
+.history-chart-wrap {
+  margin-top: 16px;
+  padding: 14px;
+  overflow-x: auto;
+  border: 1px solid #dbe3ec;
+  border-radius: 8px;
+  background: #fff;
+}
+
+.chart-legend {
+  justify-content: flex-end;
+  color: #475569;
+  font-size: .78rem;
+}
+
+.chart-legend span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.legend-line {
+  width: 22px;
+  height: 3px;
+  border-radius: 999px;
+}
+
+.legend-line--dollar,
+.chart-line--dollar {
+  background: #2563eb;
+  stroke: #2563eb;
+}
+
+.legend-line--usdt,
+.chart-line--usdt {
+  background: #059669;
+  stroke: #059669;
+}
+
+.history-chart {
+  display: block;
+  min-width: 620px;
+  width: 100%;
+  height: 260px;
+}
+
+.chart-axis {
+  stroke: #cbd5e1;
+  stroke-width: 1;
+}
+
+.chart-line {
+  fill: none;
+  stroke-width: 3;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.history-subtitle {
+  margin-top: 24px;
+  font-size: 1rem;
+}
+
+.history-table-wrap {
+  margin-top: 10px;
+  overflow-x: auto;
+}
+
+.history-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: .82rem;
+}
+
+.history-table th,
+.history-table td {
+  padding: 10px;
+  border-bottom: 1px solid #e2e8f0;
+  text-align: left;
+  white-space: nowrap;
+}
+
+.history-table th {
+  color: #475569;
+  background: #f8fafc;
+}
+
+.positive-change {
+  color: #b91c1c;
+}
+
+.negative-change {
+  color: #047857;
+}
+
+.observation-summary {
+  margin-top: 14px;
+  color: #64748b;
+  font-size: .78rem;
+}
+
 @media (max-width: 720px) {
   .admin-panel {
     padding: 13px;
@@ -353,7 +502,13 @@ button:disabled {
 
 @media (max-width: 520px) {
   .toolbar,
-  .form-footer {
+  .form-footer,
+  .history-header {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  .history-filters {
     align-items: stretch;
     flex-direction: column;
   }

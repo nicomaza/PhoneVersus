@@ -1,10 +1,13 @@
 import { CommonModule } from '@angular/common';
 import { Component, OnInit } from '@angular/core';
-import { FormBuilder, ReactiveFormsModule, Validators } from '@angular/forms';
+import { FormBuilder, FormsModule, ReactiveFormsModule, Validators } from '@angular/forms';
 import { AdminConfigHttpError, AdminConfigService } from '../services/admin-config.service';
 import {
   ApiDateValue,
   LiberadosYaMarkupByTransferScheme,
+  LiberadosYaQuotationHistoryResponse,
+  LiberadosYaQuotationOrigin,
+  LiberadosYaQuotationType,
   LiberadosYaQuotationResponse,
   PriceConfigurationRequest,
   PriceConfigurationResponse
@@ -15,20 +18,25 @@ type PriceConfigurationField = keyof PriceConfigurationRequest;
 @Component({
   selector: 'app-quotations-admin',
   standalone: true,
-  imports: [CommonModule, ReactiveFormsModule],
+  imports: [CommonModule, FormsModule, ReactiveFormsModule],
   templateUrl: './quotations-admin.component.html',
   styleUrl: './quotations-admin.component.css'
 })
 export class QuotationsAdminComponent implements OnInit {
   configuration: PriceConfigurationResponse | null = null;
   competition: LiberadosYaQuotationResponse | null = null;
+  history: LiberadosYaQuotationHistoryResponse | null = null;
   loading = false;
   competitionLoading = false;
+  historyLoading = false;
   saving = false;
   error = '';
   competitionError = '';
+  historyError = '';
   success = '';
   confirmDelete = false;
+  historyFrom = this.dateInputValue(new Date(Date.now() - 30 * 24 * 60 * 60 * 1000));
+  historyTo = this.dateInputValue(new Date());
 
   readonly form = this.formBuilder.nonNullable.group({
     dolarBillete: [0, [Validators.required, Validators.min(0.01)]],
@@ -50,6 +58,46 @@ export class QuotationsAdminComponent implements OnInit {
   ngOnInit(): void {
     this.loadConfiguration();
     this.loadCompetition();
+    this.loadHistory();
+  }
+
+  loadHistory(): void {
+    this.historyLoading = true;
+    this.historyError = '';
+    this.adminConfigService.getLiberadosYaQuotationHistory(
+      this.filterInstant(this.historyFrom, false),
+      this.filterInstant(this.historyTo, true)
+    ).subscribe({
+      next: history => {
+        this.history = history;
+      },
+      error: (error: Error) => {
+        this.historyError = error.message;
+        this.historyLoading = false;
+      },
+      complete: () => {
+        this.historyLoading = false;
+      }
+    });
+  }
+
+  downloadHistory(): void {
+    this.adminConfigService.downloadLiberadosYaQuotationHistory(
+      this.filterInstant(this.historyFrom, false),
+      this.filterInstant(this.historyTo, true)
+    ).subscribe({
+      next: blob => {
+        const url = URL.createObjectURL(blob);
+        const anchor = document.createElement('a');
+        anchor.href = url;
+        anchor.download = 'liberadosya-cotizaciones.csv';
+        anchor.click();
+        URL.revokeObjectURL(url);
+      },
+      error: (error: Error) => {
+        this.historyError = error.message;
+      }
+    });
   }
 
   loadCompetition(): void {
@@ -235,6 +283,35 @@ export class QuotationsAdminComponent implements OnInit {
       || (markup?.net7Net10 !== null && markup?.net7Net10 !== undefined);
   }
 
+  chartPath(field: 'dolarBillete' | 'usdt'): string {
+    const observations = this.history?.observations ?? [];
+    if (observations.length === 0) {
+      return '';
+    }
+    const allValues = observations.flatMap(value => [value.dolarBillete, value.usdt]);
+    const minimum = Math.min(...allValues);
+    const maximum = Math.max(...allValues);
+    const range = Math.max(maximum - minimum, 1);
+    return observations.map((value, index) => {
+      const x = observations.length === 1 ? 400 : 30 + (index * 740 / (observations.length - 1));
+      const y = 210 - ((value[field] - minimum) * 180 / range);
+      return `${index === 0 ? 'M' : 'L'} ${x.toFixed(2)} ${y.toFixed(2)}`;
+    }).join(' ');
+  }
+
+  quotationLabel(type: LiberadosYaQuotationType): string {
+    return type === 'DOLAR_BILLETE' ? 'Dólar billete' : 'USDT';
+  }
+
+  originLabel(origin: LiberadosYaQuotationOrigin): string {
+    return origin === 'PUBLICADA' ? 'Publicada' : origin === 'ESTIMADA' ? 'Estimada' : 'No disponible';
+  }
+
+  formatSignedMoney(value: number): string {
+    const formatted = this.formatMoney(Math.abs(value));
+    return `${value >= 0 ? '+' : '-'}${formatted}`;
+  }
+
   private toRequest(): PriceConfigurationRequest {
     const raw = this.form.getRawValue();
     return {
@@ -248,6 +325,19 @@ export class QuotationsAdminComponent implements OnInit {
       tarjeta6Pagos: raw.tarjeta6Pagos,
       tarjeta12Pagos: raw.tarjeta12Pagos
     };
+  }
+
+  private filterInstant(value: string, endOfDay: boolean): string | undefined {
+    if (!value) {
+      return undefined;
+    }
+    const date = new Date(`${value}T${endOfDay ? '23:59:59.999' : '00:00:00.000'}`);
+    return Number.isNaN(date.getTime()) ? undefined : date.toISOString();
+  }
+
+  private dateInputValue(value: Date): string {
+    const local = new Date(value.getTime() - value.getTimezoneOffset() * 60_000);
+    return local.toISOString().slice(0, 10);
   }
 
   private toNumber(value: number | null): number {

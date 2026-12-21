@@ -9,8 +9,10 @@ import org.springframework.stereotype.Component;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -20,7 +22,6 @@ public class LiberadosYaPayableAmountsParser {
     private static final String VARIABLE = "lyPayableAmounts";
     private static final BigDecimal ONE_HUNDRED = new BigDecimal("100");
     private static final BigDecimal LEGACY_TRANSFER_DENOMINATOR = new BigDecimal("98");
-    private static final Pattern QUOTE_FUNCTION_PATTERN = Pattern.compile("function\\s+quote\\s*\\([^)]*\\)\\s*\\{");
 
     private final ObjectMapper objectMapper;
 
@@ -89,25 +90,34 @@ public class LiberadosYaPayableAmountsParser {
         }
     }
 
-    public void validateQuoteFormula(String script, Structure structure) {
-        String body = quoteFunctionBody(script).replaceAll("\\s+", "").replace('"', '\'');
-        require(body, "constcents=lyPayableAmounts[p.currency]?.[active];");
-        require(body, "constcurrency=mode.kind==='dollar'?'USD':mode.kind==='usdt'?'USDT':'ARS';");
-        require(body, "if(!cents)return{mode,currency,total:NaN,installment:NaN};");
-        if (structure == Structure.SEVEN_VALUES) {
-            require(body, "constcashArs=cents[0],transferArs=cents[5];");
-            require(body, "consttotal=mode.kind==='dollar'?Math.ceil(cents[2]/100)*100:cents[6];");
-            require(body, "transferReference:Math.ceil(cents[4]/100)*100");
-            require(body, "constbasis=mode.base==='transfer'||mode.kind==='transfer'?transferArs:cashArs;");
-            require(body, "constdivisor=mode.net?Math.round(mode.net*10000):10000;");
-            require(body, "constinstallment=Math.ceil(basis*10000/(divisor*mode.count*100000))*100000;");
-            require(body, "return{mode,currency,total:installment*mode.count,installment};");
-            return;
+    public void validateQuoteSemantics(String script, Structure structure) {
+        String body = quoteFunctionBody(script);
+        Matcher references = Pattern.compile("\\bcents\\s*\\[\\s*([^]]+)\\s*]").matcher(body);
+        Set<Integer> indexes = new LinkedHashSet<>();
+        while (references.find()) {
+            Matcher numbers = Pattern.compile("\\d+").matcher(references.group(1));
+            while (numbers.find()) {
+                indexes.add(Integer.parseInt(numbers.group()));
+            }
         }
-        require(body, "constrounding=roundUp?Math.ceil:Math.round;");
-        require(body, "constcashArs=cents[0],transferArs=Math.ceil(cashArs*100/98);");
-        require(body, "mode.kind==='dollar'?cents[roundUp?2:1]");
-        require(body, "mode.kind==='usdt'?cents[roundUp?4:3]");
+        Set<Integer> expected = structure == Structure.SEVEN_VALUES
+                ? Set.of(0, 2, 4, 5, 6)
+                : Set.of(0, 1, 2, 3, 4);
+        if (!indexes.containsAll(expected)) {
+            Set<Integer> missing = new LinkedHashSet<>(expected);
+            missing.removeAll(indexes);
+            throw unsupported("quote() dejo de utilizar posiciones monetarias requeridas: " + missing);
+        }
+        int maximum = structure.size() - 1;
+        if (indexes.stream().anyMatch(index -> index < 0 || index > maximum)) {
+            throw unsupported("quote() utiliza una posicion fuera de la estructura de " + structure.size() + " valores");
+        }
+        if (structure == Structure.SEVEN_VALUES) {
+            requireSemantic(body, "transferencia ARS", "transferArs\\s*=\\s*cents\\s*\\[\\s*5\\s*]");
+            requireSemantic(body, "referencia de transferencia", "transferReference\\s*:\\s*[^,}]*cents\\s*\\[\\s*4\\s*]");
+            requireSemantic(body, "dolar billete", "kind\\s*===?\\s*['\"]dollar['\"][^?]*\\?[^:;]*cents\\s*\\[\\s*2\\s*]");
+            requireSemantic(body, "USDT", "cents\\s*\\[\\s*6\\s*]");
+        }
     }
 
     private static void validateAmounts(
@@ -129,11 +139,32 @@ public class LiberadosYaPayableAmountsParser {
         if (!zeroPrice && structure == Structure.SEVEN_VALUES && amounts[5].compareTo(amounts[0]) < 0) {
             throw unsupported("La transferencia ARS es menor al efectivo ARS para " + currency + " " + activePrice);
         }
+        if (!zeroPrice && amounts[2].compareTo(amounts[1]) < 0) {
+            throw unsupported("La cotizacion redondeada de dolar es menor a la base para "
+                    + currency + " " + activePrice);
+        }
+        if (!zeroPrice && amounts[4].compareTo(amounts[3]) < 0) {
+            throw unsupported("La cotizacion redondeada de USDT/referencia es menor a la base para "
+                    + currency + " " + activePrice);
+        }
+        if (!zeroPrice && structure == Structure.SEVEN_VALUES) {
+            BigDecimal maximumArs = amounts[0].multiply(new BigDecimal("3"));
+            if (amounts[5].compareTo(maximumArs) > 0) {
+                throw unsupported("La transferencia ARS supera el rango verificable para "
+                        + currency + " " + activePrice);
+            }
+            if (amounts[6].compareTo(amounts[0]) >= 0) {
+                throw unsupported("El importe USDT no es compatible con centavos para "
+                        + currency + " " + activePrice);
+            }
+        }
     }
 
     private String assignedObject(String script, String variable) {
         String source = script == null ? "" : script;
-        Matcher assignment = Pattern.compile("\\bconst\\s+" + Pattern.quote(variable) + "\\s*=").matcher(source);
+        Matcher assignment = Pattern.compile(
+                "(?:\\b(?:const|let|var)\\s+|\\bwindow\\.)" + Pattern.quote(variable) + "\\s*="
+        ).matcher(source);
         if (!assignment.find()) {
             throw unsupported("No se pudo interpretar " + variable);
         }
@@ -149,12 +180,18 @@ public class LiberadosYaPayableAmountsParser {
 
     private String quoteFunctionBody(String script) {
         String source = script == null ? "" : script;
-        Matcher matcher = QUOTE_FUNCTION_PATTERN.matcher(source);
+        Matcher matcher = Pattern.compile("function\\s+quote\\s*\\([^)]*\\)\\s*\\{").matcher(source);
         if (!matcher.find()) {
-            throw unsupported("No se encontro la funcion quote()");
+            throw unsupported("No se encontro una funcion quote() verificable");
         }
         String function = balanced(source, matcher.end() - 1, '{', '}', "quote()");
         return function.substring(1, function.length() - 1);
+    }
+
+    private static void requireSemantic(String body, String label, String expression) {
+        if (!Pattern.compile(expression, Pattern.DOTALL).matcher(body).find()) {
+            throw unsupported("Cambio monetario no verificable en quote(): " + label);
+        }
     }
 
     private static String balanced(String source, int start, char opening, char closing, String label) {
@@ -187,12 +224,6 @@ public class LiberadosYaPayableAmountsParser {
             }
         }
         throw unsupported(label + " esta incompleto");
-    }
-
-    private static void require(String body, String expected) {
-        if (!body.contains(expected)) {
-            throw unsupported("Cambio monetario no reconocido en quote(): " + expected);
-        }
     }
 
     private static String normalizeKey(String value) {

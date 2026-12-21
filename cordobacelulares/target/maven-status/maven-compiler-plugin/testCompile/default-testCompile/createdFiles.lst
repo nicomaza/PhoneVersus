@@ -1,3 +1,4 @@
+celulares\cordobacelulares\integration\liberadosya\service\LiberadosYaQuotationHistoryServiceTest.class
 celulares\cordobacelulares\services\SeoCatalogServiceTest.class
 celulares\cordobacelulares\services\SeoCatalogSyncSchedulerTest.class
 celulares\cordobacelulares\integration\liberadosya\scraping\LiberadosYaPayableAmountsParserTest.class
@@ -10,6 +11,7 @@ celulares\cordobacelulares\services\implement\SupplierSheetServiceImplTest$Queue
 celulares\cordobacelulares\services\implement\AdminCatalogServiceTest.class
 celulares\cordobacelulares\services\SeoPorteContentImporterTest.class
 celulares\cordobacelulares\services\implement\TiendaPorteServiceImplCatalogTest.class
+celulares\cordobacelulares\integration\liberadosya\persistence\LiberadosYaQuotationPersistenceTest.class
 celulares\cordobacelulares\repository\HomeBannerRepositoryTest.class
 celulares\cordobacelulares\services\implement\TiendaPorteAuthServiceDiagnosticsTest.class
 celulares\cordobacelulares\services\implement\TiendaPorteCatalogCacheServiceTest$MutableClock.class

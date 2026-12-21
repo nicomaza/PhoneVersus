@@ -113,20 +113,23 @@ class LiberadosYaCatalogScriptParserTest {
     }
 
     @Test
-    void rejectsUnrecognizedPricingFormula() {
-        assertThatThrownBy(() -> parser.parse(
+    void acceptsIrrelevantPricingFunctionRefactorWhenAmountsRemainVerifiable() {
+        LiberadosYaCatalogScriptParser.ParsedCatalog result = parser.parse(
                 URI.create("https://example.test/"),
                 URI.create("https://example.test/catalogo.js?v=1"),
-                "window.catalogo=[[\"Xiaomi\",\"Modelo\",10000,\"ARS\"]];",
+                "window.catalogo=[[\"Xiaomi\",\"Modelo\",17000000,\"ARS\"]];",
                 URI.create("https://example.test/fichas.js?v=2"),
                 "window.fichas=[{}];",
                 URI.create("https://example.test/pricing.js?v=3"),
-                "function currentCash(product,color){return product.cash;}",
+                "function completelyRefactoredPricing(product){return product.cash;}",
                 URI.create("https://example.test/app.js?v=4"),
                 APP,
                 Instant.parse("2026-01-01T00:00:00Z")
-        )).isInstanceOf(LiberadosYaIntegrationException.class)
-                .hasMessageContaining("currentCash");
+        );
+
+        assertThat(result.products()).hasSize(1);
+        assertThat(result.products().get(0).getPrecios().getArs().getEfectivo())
+                .isEqualByComparingTo("170000.00");
     }
 
     @Test

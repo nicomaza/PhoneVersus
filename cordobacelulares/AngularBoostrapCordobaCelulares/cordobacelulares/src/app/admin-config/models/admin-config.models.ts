@@ -72,6 +72,40 @@ export interface LiberadosYaQuotationResponse {
   errorMessage: string | null;
 }
 
+export type LiberadosYaQuotationType = 'DOLAR_BILLETE' | 'USDT';
+
+export interface LiberadosYaQuotationObservation {
+  id: number;
+  observedAt: ApiDateValue;
+  dolarBillete: number;
+  usdt: number;
+  dolarBilleteOrigen: LiberadosYaQuotationOrigin;
+  usdtOrigen: LiberadosYaQuotationOrigin;
+  dolarBilleteProductCount: number;
+  usdtProductCount: number;
+  sourceIdentifier: string;
+  updateStatus: LiberadosYaQuotationStatus;
+  lastValidAt: ApiDateValue;
+}
+
+export interface LiberadosYaQuotationChange {
+  id: number;
+  quotationType: LiberadosYaQuotationType;
+  previousValue: number;
+  newValue: number;
+  differenceArs: number;
+  variationPercent: number;
+  firstDetectedAt: ApiDateValue;
+}
+
+export interface LiberadosYaQuotationHistoryResponse {
+  from: ApiDateValue;
+  to: ApiDateValue;
+  lastSuccessfulObservationAt: ApiDateValue;
+  observations: LiberadosYaQuotationObservation[];
+  changes: LiberadosYaQuotationChange[];
+}
+
 export interface AdminCatalogProductRow {
   id: number | null;
   marca: string;

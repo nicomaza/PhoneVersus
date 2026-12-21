@@ -21,6 +21,7 @@ public class LiberadosYaProperties {
     private String baseUrl = "https://liberadosya.com";
     private String sitemapUrl = "https://liberadosya.com/sitemap.xml";
     private String refreshCron = "0 0 */6 * * *";
+    private String quotationRefreshCron = "0 15 */2 * * *";
     private boolean initialRefresh = true;
     private long requestDelayMs = 400;
     private int connectTimeoutSeconds = 10;
@@ -61,6 +62,14 @@ public class LiberadosYaProperties {
 
     public void setRefreshCron(String refreshCron) {
         this.refreshCron = refreshCron;
+    }
+
+    public String getQuotationRefreshCron() {
+        return quotationRefreshCron;
+    }
+
+    public void setQuotationRefreshCron(String quotationRefreshCron) {
+        this.quotationRefreshCron = quotationRefreshCron;
     }
 
     public boolean isInitialRefresh() {

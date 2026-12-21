@@ -139,6 +139,20 @@ class LiberadosYaQuotationServiceTest {
     }
 
     @Test
+    void acceptsIrrelevantChangesInsideQuoteFunction() {
+        appJs.set(CURRENT_APP_JS.replace(
+                "function quote(p,index,color){",
+                "function quote ( p, index, color ) { const harmlessUiRefactor = true;"
+        ));
+
+        LiberadosYaQuotationResponse response = service.getQuotations();
+
+        assertThat(response.updateStatus()).isEqualTo(LiberadosYaQuotationResponse.UpdateStatus.CURRENT);
+        assertThat(response.dolarBillete()).isEqualByComparingTo("1700.00");
+        assertThat(response.usdt()).isEqualByComparingTo("1750.00");
+    }
+
+    @Test
     void appliesMathRoundAndMathCeilToConcreteAmounts() {
         BigDecimal cashArs = new BigDecimal("980");
         BigDecimal settlement = new BigDecimal("0.97");

@@ -12,6 +12,7 @@ import {
   CredentialPatchRequest,
   CredentialResponse,
   LiberadosYaCatalogStatus,
+  LiberadosYaQuotationHistoryResponse,
   LiberadosYaQuotationResponse,
   PorteProductSyncStartResponse,
   PorteProductSyncStatus,
@@ -91,6 +92,33 @@ export class AdminConfigService {
   getLiberadosYaQuotations(): Observable<LiberadosYaQuotationResponse> {
     return this.http.get<LiberadosYaQuotationResponse>(`${this.apiUrl}/config/bombai/liberadosya/cotizaciones`)
       .pipe(catchError(error => this.handleError(error)));
+  }
+
+  getLiberadosYaQuotationHistory(from?: string, to?: string): Observable<LiberadosYaQuotationHistoryResponse> {
+    let params = new HttpParams();
+    if (from) {
+      params = params.set('from', from);
+    }
+    if (to) {
+      params = params.set('to', to);
+    }
+    return this.http.get<LiberadosYaQuotationHistoryResponse>(
+      `${this.apiUrl}/config/bombai/liberadosya/cotizaciones/historial`, { params }
+    ).pipe(catchError(error => this.handleError(error)));
+  }
+
+  downloadLiberadosYaQuotationHistory(from?: string, to?: string): Observable<Blob> {
+    let params = new HttpParams();
+    if (from) {
+      params = params.set('from', from);
+    }
+    if (to) {
+      params = params.set('to', to);
+    }
+    return this.http.get(
+      `${this.apiUrl}/config/bombai/liberadosya/cotizaciones/historial.csv`,
+      { params, responseType: 'blob' }
+    ).pipe(catchError(error => this.handleError(error)));
   }
 
   getAdminCatalogProducts(query: AdminCatalogQuery): Observable<AdminCatalogPageResponse> {
