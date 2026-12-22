@@ -90,6 +90,7 @@ class LiberadosYaCatalogScriptParserTest {
         assertThat(result.sourceProducts()).isEqualTo(4);
         assertThat(result.retiredProducts()).isEqualTo(1);
         assertThat(result.unpublishedProducts()).isEqualTo(1);
+        assertThat(result.unverifiableProducts()).isZero();
         assertThat(result.products()).hasSize(2);
 
         LiberadosYaProduct xiaomi = result.products().get(0);
@@ -130,6 +131,85 @@ class LiberadosYaCatalogScriptParserTest {
         assertThat(result.products()).hasSize(1);
         assertThat(result.products().get(0).getPrecios().getArs().getEfectivo())
                 .isEqualByComparingTo("170000.00");
+    }
+
+    @Test
+    void parsesCompressedFichasDictionaryWithoutExecutingJavascript() {
+        String catalog = "window.catalogo=[[\"Xiaomi\",\"Modelo\",17000000,\"ARS\"]];";
+        String fichas = """
+                // generado
+                window.fichas=(function(s){return [{
+                  "attributes":[[s[0],s[1]],["Texto literal","s[2]"]],
+                  "colors":[s[2]],
+                  "colorPrices":{"Blue":18000000},
+                  "image":s[3]
+                }];})(["Memoria RAM física","8 GB","Blue","/images/modelo.webp"]);
+                window.fichas[0].ignoredAfterAssignment = true;
+                """;
+
+        LiberadosYaProduct product = parse(catalog, fichas, APP).products().get(0);
+
+        assertThat(product.getEspecificaciones().get("Ficha tecnica"))
+                .containsEntry("Memoria RAM física", "8 GB")
+                .containsEntry("Texto literal", "s[2]");
+        assertThat(product.getColores()).containsExactly("Blue");
+        assertThat(product.getPreciosPorVariante().get("Blue").getArs().getEfectivo())
+                .isEqualByComparingTo("180000.00");
+        assertThat(product.getImagenPrincipal()).isEqualTo("https://example.test/images/modelo.webp");
+    }
+
+    @Test
+    void rejectsCompressedFichasDictionaryIndexesOutsideItsBounds() {
+        String catalog = "window.catalogo=[[\"Xiaomi\",\"Modelo\",17000000,\"ARS\"]];";
+        String fichas = "window.fichas=(function(s){return [{\"attributes\":[[s[1],\"valor\"]]}];})([\"Modelo\"]);";
+
+        assertThatThrownBy(() -> parse(catalog, fichas, APP))
+                .isInstanceOf(LiberadosYaIntegrationException.class)
+                .hasMessageContaining("fuera de rango")
+                .hasMessageContaining("1");
+    }
+
+    @Test
+    void rejectsUnexpectedJavascriptInsideCompressedFichas() {
+        String catalog = "window.catalogo=[[\"Xiaomi\",\"Modelo\",17000000,\"ARS\"]];";
+        String fichas = "window.fichas=(function(s){alert(1);return [{}];})([]);";
+
+        assertThatThrownBy(() -> parse(catalog, fichas, APP))
+                .isInstanceOf(LiberadosYaIntegrationException.class)
+                .hasMessageContaining("Formato comprimido invalido");
+    }
+
+    @Test
+    void keepsVerifiedProductsWhenAnotherPublishedPriceCannotBeVerified() {
+        String catalog = """
+                window.catalogo=[
+                  ["Xiaomi","Modelo válido",17000000,"ARS"],
+                  ["Xiaomi","Modelo sin importes",30360350,"ARS"]
+                ];
+                """;
+        String fichas = "window.fichas=[{},{}];";
+
+        LiberadosYaCatalogScriptParser.ParsedCatalog result = parse(catalog, fichas, APP);
+
+        assertThat(result.products()).extracting(LiberadosYaProduct::getNombre).containsExactly("Xiaomi Redmi Note 14 Pro 5G 256GB 8RAM");
+        assertThat(result.unverifiableProducts()).isEqualTo(1);
+    }
+
+    @Test
+    void keepsBaseAndVerifiedColorPricesWhenOneVariantCannotBeVerified() {
+        String catalog = "window.catalogo=[[\"Accesorios\",\"Producto\",17000000,\"ARS\"]];";
+        String fichas = """
+                window.fichas=[{
+                  "colors":["Black","Blue"],
+                  "colorPrices":{"Black":18000000,"Blue":30360350}
+                }];
+                """;
+
+        LiberadosYaProduct product = parse(catalog, fichas, APP).products().get(0);
+
+        assertThat(product.getPrecios().getArs().getEfectivo()).isEqualByComparingTo("170000.00");
+        assertThat(product.getPreciosPorVariante()).containsOnlyKeys("Black");
+        assertThat(product.getColores()).containsExactly("Black", "Blue");
     }
 
     @Test

@@ -155,6 +155,7 @@ C:\Users\nicol\Desktop\cbacel2025\PhoneVersus\cordobacelulares\src\main\java\cel
 C:\Users\nicol\Desktop\cbacel2025\PhoneVersus\cordobacelulares\src\main\java\celulares\cordobacelulares\integration\liberadosya\persistence\LiberadosYaQuotationObservation.java
 C:\Users\nicol\Desktop\cbacel2025\PhoneVersus\cordobacelulares\src\main\java\celulares\cordobacelulares\integration\liberadosya\persistence\LiberadosYaQuotationObservationRepository.java
 C:\Users\nicol\Desktop\cbacel2025\PhoneVersus\cordobacelulares\src\main\java\celulares\cordobacelulares\integration\liberadosya\scraping\LiberadosYaCatalogScriptParser.java
+C:\Users\nicol\Desktop\cbacel2025\PhoneVersus\cordobacelulares\src\main\java\celulares\cordobacelulares\integration\liberadosya\scraping\LiberadosYaJavascriptArrayParser.java
 C:\Users\nicol\Desktop\cbacel2025\PhoneVersus\cordobacelulares\src\main\java\celulares\cordobacelulares\integration\liberadosya\scraping\LiberadosYaPayableAmountsParser.java
 C:\Users\nicol\Desktop\cbacel2025\PhoneVersus\cordobacelulares\src\main\java\celulares\cordobacelulares\integration\liberadosya\scraping\LiberadosYaPriceParser.java
 C:\Users\nicol\Desktop\cbacel2025\PhoneVersus\cordobacelulares\src\main\java\celulares\cordobacelulares\integration\liberadosya\scraping\LiberadosYaProductImageSanitizer.java

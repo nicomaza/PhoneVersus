@@ -81,6 +81,7 @@ class LiberadosYaQuotationServiceTest {
             """;
 
     private final AtomicReference<String> appJs = new AtomicReference<>(CURRENT_APP_JS);
+    private final AtomicReference<String> fichasJs = new AtomicReference<>(FICHAS_JS);
     private HttpServer server;
     private LiberadosYaQuotationService service;
 
@@ -94,7 +95,7 @@ class LiberadosYaQuotationServiceTest {
                 """));
         server.createContext("/app.js", exchange -> respond(exchange, "application/javascript", appJs.get()));
         server.createContext("/catalogo.js", exchange -> respond(exchange, "application/javascript", CATALOG_JS));
-        server.createContext("/fichas.js", exchange -> respond(exchange, "application/javascript", FICHAS_JS));
+        server.createContext("/fichas.js", exchange -> respond(exchange, "application/javascript", fichasJs.get()));
         server.start();
 
         LiberadosYaProperties properties = new LiberadosYaProperties();
@@ -150,6 +151,24 @@ class LiberadosYaQuotationServiceTest {
         assertThat(response.updateStatus()).isEqualTo(LiberadosYaQuotationResponse.UpdateStatus.CURRENT);
         assertThat(response.dolarBillete()).isEqualByComparingTo("1700.00");
         assertThat(response.usdt()).isEqualByComparingTo("1750.00");
+    }
+
+    @Test
+    void updatesQuotationsWithCompressedFichas() {
+        fichasJs.set("""
+                window.fichas=(function(s){return [
+                  {"attributes":[[s[0],s[1]]]},
+                  {},{},{},{}
+                ];})(["Memoria RAM física","8 GB"]);
+                window.fichas[0].referenceOnlyColors=["Black"];
+                """);
+
+        LiberadosYaQuotationResponse response = service.getQuotations();
+
+        assertThat(response.updateStatus()).isEqualTo(LiberadosYaQuotationResponse.UpdateStatus.CURRENT);
+        assertThat(response.dolarBillete()).isEqualByComparingTo("1700.00");
+        assertThat(response.usdt()).isEqualByComparingTo("1750.00");
+        assertThat(response.transferencia()).isNotNull();
     }
 
     @Test

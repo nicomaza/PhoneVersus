@@ -73,6 +73,7 @@ celulares\cordobacelulares\integration\liberadosya\service\LiberadosYaCatalogSer
 celulares\cordobacelulares\config\CORSConfig$1.class
 celulares\cordobacelulares\dtos\HomeBannerDtos$AdminResponse.class
 celulares\cordobacelulares\services\implement\SupplierSheetServiceImpl$LoadResult.class
+celulares\cordobacelulares\integration\liberadosya\scraping\LiberadosYaJavascriptArrayParser$Cursor.class
 celulares\cordobacelulares\services\TiendaPorteAuthenticationInvalidator.class
 celulares\cordobacelulares\integration\liberadosya\service\LiberadosYaCatalogService.class
 celulares\cordobacelulares\repository\ModelJPA.class
@@ -321,6 +322,7 @@ celulares\cordobacelulares\controller\PublicHomeBannerController.class
 celulares\cordobacelulares\integration\liberadosya\scraping\LiberadosYaPriceParser$CurrencyMode.class
 celulares\cordobacelulares\dtos\seo\ProductContentAdminDtos$HighlightResponse.class
 celulares\cordobacelulares\dtos\tiendaporte\external\TiendaPorteProductSpecsResponse$Row.class
+celulares\cordobacelulares\integration\liberadosya\scraping\LiberadosYaJavascriptArrayParser.class
 celulares\cordobacelulares\integration\liberadosya\scraping\LiberadosYaProductPageParser.class
 celulares\cordobacelulares\controller\ModelController.class
 celulares\cordobacelulares\dtos\seo\PublishedProductContent.class

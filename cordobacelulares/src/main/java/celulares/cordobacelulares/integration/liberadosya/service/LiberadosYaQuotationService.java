@@ -7,6 +7,7 @@ import celulares.cordobacelulares.integration.liberadosya.dto.LiberadosYaQuotati
 import celulares.cordobacelulares.integration.liberadosya.dto.LiberadosYaQuotationResponse.UpdateStatus;
 import celulares.cordobacelulares.integration.liberadosya.exception.LiberadosYaIntegrationException;
 import celulares.cordobacelulares.integration.liberadosya.scraping.LiberadosYaPayableAmountsParser;
+import celulares.cordobacelulares.integration.liberadosya.scraping.LiberadosYaJavascriptArrayParser;
 import celulares.cordobacelulares.integration.liberadosya.scraping.LiberadosYaPayableAmountsParser.Amounts;
 import celulares.cordobacelulares.integration.liberadosya.scraping.LiberadosYaPayableAmountsParser.PayableAmounts;
 import celulares.cordobacelulares.integration.liberadosya.scraping.LiberadosYaPayableAmountsParser.Structure;
@@ -14,7 +15,6 @@ import celulares.cordobacelulares.integration.liberadosya.persistence.LiberadosY
 import celulares.cordobacelulares.integration.liberadosya.persistence.LiberadosYaQuotationObservation;
 import celulares.cordobacelulares.integration.liberadosya.service.LiberadosYaQuotationHistoryService.ValidObservation;
 import celulares.cordobacelulares.utils.TiendaPorteDiagnostics;
-import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.jsoup.Jsoup;
@@ -502,7 +502,7 @@ public class LiberadosYaQuotationService {
                     || amounts.transferArs().signum() <= 0
                     || amounts.dollarCents(isRoundUp(ficha)).signum() <= 0
                     || amounts.usdtCents(isRoundUp(ficha)).signum() <= 0) {
-                throw unsupported("Importes incompletos para el celular " + name + " en el indice " + index);
+                continue;
             }
             samples.add(new ProductSample(amounts, isRoundUp(ficha)));
         }
@@ -515,59 +515,7 @@ public class LiberadosYaQuotationService {
     }
 
     private JsonNode assignedArray(String script, String variable) {
-        String source = script == null ? "" : script;
-        Matcher assignment = Pattern.compile("\\bwindow\\." + Pattern.quote(variable) + "\\s*=").matcher(source);
-        if (!assignment.find()) {
-            throw unsupported("No se pudo interpretar window." + variable);
-        }
-        int start = assignment.end();
-        while (start < source.length() && Character.isWhitespace(source.charAt(start))) {
-            start++;
-        }
-        if (start >= source.length() || source.charAt(start) != '[') {
-            throw unsupported("No se pudo interpretar window." + variable);
-        }
-        try {
-            JsonNode value = objectMapper.readTree(balancedArray(source, start, variable));
-            if (value == null || !value.isArray()) {
-                throw unsupported("window." + variable + " no es un arreglo");
-            }
-            return value;
-        } catch (JsonProcessingException ex) {
-            throw new LiberadosYaIntegrationException("window." + variable + " no contiene JSON valido", ex);
-        }
-    }
-
-    private String balancedArray(String source, int start, String variable) {
-        int depth = 0;
-        boolean inString = false;
-        boolean escaped = false;
-        char quote = 0;
-        for (int index = start; index < source.length(); index++) {
-            char current = source.charAt(index);
-            if (inString) {
-                if (escaped) {
-                    escaped = false;
-                } else if (current == '\\') {
-                    escaped = true;
-                } else if (current == quote) {
-                    inString = false;
-                }
-                continue;
-            }
-            if (current == '\'' || current == '"') {
-                inString = true;
-                quote = current;
-            } else if (current == '[') {
-                depth++;
-            } else if (current == ']') {
-                depth--;
-                if (depth == 0) {
-                    return source.substring(start, index + 1);
-                }
-            }
-        }
-        throw unsupported("window." + variable + " esta incompleto");
+        return LiberadosYaJavascriptArrayParser.assignedArray(objectMapper, script, variable);
     }
 
     private ReferenceRates referenceRates(List<ProductSample> samples) {

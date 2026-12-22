@@ -77,6 +77,7 @@ public class LiberadosYaCatalogScriptParser {
         List<LiberadosYaProduct> products = new ArrayList<>();
         int retiredProducts = 0;
         int unpublishedProducts = 0;
+        int unverifiableProducts = 0;
         for (int index = 0; index < catalog.size(); index++) {
             JsonNode entry = catalog.get(index);
             JsonNode ficha = fichas.get(index);
@@ -100,6 +101,11 @@ public class LiberadosYaCatalogScriptParser {
             if (!"ARS".equals(currency) && !"USD".equals(currency)) {
                 throw unsupported("Moneda no soportada en el indice " + index + ": " + currency);
             }
+            LiberadosYaPayableAmountsParser.Amounts baseAmounts = payableAmounts.find(currency, cashNode.decimalValue());
+            if (baseAmounts == null || baseAmounts.cashArs().signum() <= 0) {
+                unverifiableProducts++;
+                continue;
+            }
             String displayName = storefrontTitles.getOrDefault(index, sourceName);
             products.add(product(
                     baseUri,
@@ -118,7 +124,13 @@ public class LiberadosYaCatalogScriptParser {
                     extractedAt
             ));
         }
-        return new ParsedCatalog(List.copyOf(products), catalog.size(), retiredProducts, unpublishedProducts);
+        return new ParsedCatalog(
+                List.copyOf(products),
+                catalog.size(),
+                retiredProducts,
+                unpublishedProducts,
+                unverifiableProducts
+        );
     }
 
     private LiberadosYaProduct product(
@@ -188,27 +200,7 @@ public class LiberadosYaCatalogScriptParser {
     }
 
     private JsonNode assignedArray(String script, String variable) {
-        String source = script == null ? "" : script;
-        Matcher matcher = Pattern.compile("\\bwindow\\." + Pattern.quote(variable) + "\\s*=").matcher(source);
-        if (!matcher.find()) {
-            throw unsupported("No se pudo interpretar window." + variable);
-        }
-        int start = matcher.end();
-        while (start < source.length() && Character.isWhitespace(source.charAt(start))) {
-            start++;
-        }
-        if (start >= source.length() || source.charAt(start) != '[') {
-            throw unsupported("No se pudo interpretar window." + variable);
-        }
-        try {
-            JsonNode value = objectMapper.readTree(balancedArray(source, start, variable));
-            if (value == null || !value.isArray()) {
-                throw unsupported("window." + variable + " no es un arreglo");
-            }
-            return value;
-        } catch (JsonProcessingException ex) {
-            throw new LiberadosYaIntegrationException("window." + variable + " no contiene JSON valido", ex);
-        }
+        return LiberadosYaJavascriptArrayParser.assignedArray(objectMapper, script, variable);
     }
 
     private Map<Integer, String> storefrontTitles(String appScript) {
@@ -298,8 +290,7 @@ public class LiberadosYaCatalogScriptParser {
                 } else if (allowBasePriceFallback && payableAmounts.find(currency, baseActivePrice) != null) {
                     activePrice = baseActivePrice;
                 } else {
-                    throw unsupported("No se pudo verificar la interpretacion monetaria de la variante "
-                            + entry.getKey() + " para " + currency + " " + variantActivePrice);
+                    return;
                 }
                 result.put(entry.getKey(), prices(activePrice, currency, payableAmounts, roundUp));
             }
@@ -314,38 +305,6 @@ public class LiberadosYaCatalogScriptParser {
     private boolean isNewPhone(String category, String sourceName) {
         String normalizedName = sourceName == null ? "" : sourceName.replaceAll("(?i)con cargador", "");
         return NEW_PHONE_CATEGORIES.contains(category) && !NON_NEW_PHONE_PATTERN.matcher(normalizedName).find();
-    }
-
-    private String balancedArray(String source, int start, String variable) {
-        int depth = 0;
-        boolean inString = false;
-        boolean escaped = false;
-        char quote = 0;
-        for (int index = start; index < source.length(); index++) {
-            char current = source.charAt(index);
-            if (inString) {
-                if (escaped) {
-                    escaped = false;
-                } else if (current == '\\') {
-                    escaped = true;
-                } else if (current == quote) {
-                    inString = false;
-                }
-                continue;
-            }
-            if (current == '\'' || current == '"') {
-                inString = true;
-                quote = current;
-            } else if (current == '[') {
-                depth++;
-            } else if (current == ']') {
-                depth--;
-                if (depth == 0) {
-                    return source.substring(start, index + 1);
-                }
-            }
-        }
-        throw unsupported("window." + variable + " esta incompleto");
     }
 
     private List<String> colors(JsonNode ficha, Map<String, LiberadosYaPrices> variantPrices) {
@@ -461,7 +420,8 @@ public class LiberadosYaCatalogScriptParser {
             List<LiberadosYaProduct> products,
             int sourceProducts,
             int retiredProducts,
-            int unpublishedProducts
+            int unpublishedProducts,
+            int unverifiableProducts
     ) {
     }
 }

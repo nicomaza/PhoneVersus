@@ -113,12 +113,13 @@ public class LiberadosYaScrapingClient {
                 java.util.List.of()
         );
         LOGGER.info(
-                "LiberadosYa script catalog parsed. cid={} sourceProducts={} products={} retired={} unpublished={} durationMs={}",
+                "LiberadosYa script catalog parsed. cid={} sourceProducts={} products={} retired={} unpublished={} unverifiable={} durationMs={}",
                 TiendaPorteDiagnostics.currentCorrelationId(),
                 parsed.sourceProducts(),
                 parsed.products().size(),
                 parsed.retiredProducts(),
                 parsed.unpublishedProducts(),
+                parsed.unverifiableProducts(),
                 (System.nanoTime() - startNanos) / 1_000_000
         );
         return snapshot;
